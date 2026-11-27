@@ -385,4 +385,48 @@ describe("Rook execution policy", () => {
       "must be a boolean",
     );
   });
+
+  it("declares installed Rook skills and blocks probing external harnesses for missing skills", () => {
+    const capture = (
+      skills: Array<{ name: string }> | undefined,
+      skillsDisabled = false,
+    ) => {
+      const handlers = new Map<string, (...args: any[]) => unknown>();
+      const extension = createExecutionPolicyExtension(
+        () => "plan",
+        undefined,
+        { skillsDisabled },
+      );
+      if (typeof extension === "function")
+        throw new Error("Expected a named extension.");
+      extension.factory({
+        on: (event: string, handler: (...args: any[]) => unknown) => {
+          handlers.set(event, handler);
+          return () => handlers.delete(event);
+        },
+      } as unknown as ExtensionAPI);
+      return handlers.get("before_agent_start")?.({
+        systemPrompt: "base prompt",
+        systemPromptOptions: skills ? { skills } : undefined,
+      }) as { systemPrompt: string };
+    };
+
+    const empty = capture([]);
+    expect(empty.systemPrompt).toContain("Installed Rook skills: none.");
+    expect(empty.systemPrompt).toContain("Never read, list, search");
+    expect(empty.systemPrompt).toContain("not installed in Rook");
+
+    const installed = capture([{ name: "caveman" }, { name: "ponytail" }]);
+    expect(installed.systemPrompt).toContain(
+      "Installed Rook skills: caveman, ponytail.",
+    );
+
+    const disabled = capture([], true);
+    expect(disabled.systemPrompt).toContain(
+      "Installed Rook skills: disabled in this session.",
+    );
+    expect(disabled.systemPrompt).toContain(
+      "skills are disabled in this session",
+    );
+  });
 });

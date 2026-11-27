@@ -1,6 +1,11 @@
 # Work Handoff Status
 
-## Current handoff — permission-first harness (2026-11-26)
+## Current handoff — closed skill-list prompt boundary (2026-11-27)
+
+- Updated `createExecutionPolicyExtension` (`src/pi/execution-policy.ts`, `src/pi/pi-agent-gateway.ts`, `tests/pi/execution-policy.test.ts`) to declare the active Rook skill inventory (`Installed Rook skills: <names|none|disabled in this session>`) in `before_agent_start`, forbid probing external harness/home skill directories (`~/.pi`, `~/.claude`, `~/.agents`, `~/.config`, `~/.hermes`, or opencode paths) when a skill is missing, and instruct the agent to proceed without uninstalled skills while informing the user which skill was skipped.
+- Validated with `npx vitest run tests/pi/execution-policy.test.ts` (8 passed), `npm run typecheck`, `npm run build`, Prettier on changed files, and `git diff --check`. Unrelated full-suite checks were not run.
+
+## Prior handoff — permission-first harness (2026-11-26)
 
 The user's latest approved direction **supersedes the former sandbox roadmap**: pursue Claude Code-class coding workflows with OpenCode-style tool permissions/policies and host execution. `agents.md`, README, protocol capabilities and current reference docs reflect this. This is a substantial implementation slice, **not completion of every roadmap gate or evidence of Claude Code parity**.
 

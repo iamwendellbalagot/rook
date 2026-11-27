@@ -119,17 +119,49 @@ AUTHORITATIVE ROOK MODE: PLAN (READ-ONLY).
 `;
 }
 
+export interface ExecutionPolicyExtensionOptions {
+  skillsDisabled?: boolean;
+}
+
+function skillsGuidance(
+  installedSkills: readonly string[],
+  skillsDisabled: boolean,
+): string {
+  if (skillsDisabled) {
+    return `Installed Rook skills: disabled in this session.
+- Do not read, list, search, or run shell commands outside the workspace (such as ~/.pi, ~/.claude, ~/.agents, ~/.config, ~/.hermes, or opencode directories) to look for skills.
+- If the user or repository instructions reference a skill, continue without it and tell the user it was not used because skills are disabled in this session.
+`;
+  }
+  const available = installedSkills.length
+    ? installedSkills.join(", ")
+    : "none";
+  return `Installed Rook skills: ${available}.
+- Rook loads skills only from .rook/skills and ~/.rook/skills (listed above). Never read, list, search, or run shell commands in other harness or home directories (such as ~/.pi, ~/.claude, ~/.agents, ~/.config, ~/.hermes, or opencode directories) to look for missing skills.
+- If the user or repository instructions ask to load or follow a skill not in Installed Rook skills, do not use it; proceed without it and tell the user which skill was not used because it is not installed in Rook (state this once per session for repository instructions, and whenever the user asks for a skill directly).
+`;
+}
+
 export function createExecutionPolicyExtension(
   getMode: () => PermissionMode,
   config: ExecutionPolicyConfig = DEFAULT_CONFIG,
+  options: ExecutionPolicyExtensionOptions = {},
 ): InlineExtension {
+  const skillsDisabled = Boolean(options.skillsDisabled);
   return {
     name: "rook-execution-policy",
     factory(pi: ExtensionAPI) {
       pi.on("before_agent_start", (event) => {
         const mode = getMode();
+        const installedSkills = [
+          ...new Set(
+            (event.systemPromptOptions?.skills ?? [])
+              .map((skill) => skill.name)
+              .filter(Boolean),
+          ),
+        ];
         return {
-          systemPrompt: `${event.systemPrompt}\n\n${QUALITY_GUIDANCE(config)}\n${modeGuidance(mode)}Current Rook mode: ${mode}.`,
+          systemPrompt: `${event.systemPrompt}\n\n${QUALITY_GUIDANCE(config)}\n${skillsGuidance(installedSkills, skillsDisabled)}\n${modeGuidance(mode)}Current Rook mode: ${mode}.`,
         };
       });
     },

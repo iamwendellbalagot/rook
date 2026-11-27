@@ -425,6 +425,11 @@ export async function createPiAgentGateway(
             createExecutionPolicyExtension(
               () => policy.getMode(),
               executionConfig,
+              {
+                skillsDisabled: Boolean(
+                  options.reviewBudget || options.isolatedEvaluation,
+                ),
+              },
             ),
             ...(options.memoryContext
               ? [
