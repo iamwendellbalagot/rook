@@ -38,23 +38,26 @@ describe("host tool permissions", () => {
     policy.setMode("build");
     policy.setExternalAccessPrompt(async () => undefined as never);
     expect(
-      (await policy.check("bash", { command: "npm test" }, "invalid")).allowed,
+      (await policy.check("bash", { command: "gh issue list" }, "invalid"))
+        .allowed,
     ).toBe(false);
     policy.setExternalAccessPrompt(async () => "once");
     const decisions = await Promise.all([
       policy.check("bash", { command: "cat /outside/missing" }, "one"),
-      policy.check("bash", { command: "npm test" }, "two"),
+      policy.check("bash", { command: "gh issue list" }, "two"),
     ]);
     expect(decisions.filter((item) => item.allowed)).toHaveLength(1);
   });
-  it("requires shell approval, never automatically migrates routine sandbox grants, and allows test reruns", async () => {
+  it("requires shell approval for prompting runners, never automatically migrates grants, and allows prefix reruns", async () => {
     const { policy } = await workspace();
     expect(
-      (await policy.check("bash", { command: "npm test" }, "plan")).allowed,
+      (await policy.check("bash", { command: "gh issue list" }, "plan"))
+        .allowed,
     ).toBe(false);
     policy.setMode("build");
     expect(
-      (await policy.check("bash", { command: "npm test" }, "headless")).allowed,
+      (await policy.check("bash", { command: "gh issue list" }, "headless"))
+        .allowed,
     ).toBe(false);
     const requests: any[] = [];
     policy.setExternalAccessPrompt(async (request) => {
@@ -62,11 +65,12 @@ describe("host tool permissions", () => {
       return "session";
     });
     expect(
-      (await policy.check("bash", { command: "npm test" }, "first")).allowed,
+      (await policy.check("bash", { command: "gh issue list" }, "first"))
+        .allowed,
     ).toBe(true);
     expect(requests[0]).toMatchObject({
       sandboxed: false,
-      permissionResources: [{ action: "shell", resource: "npm test *" }],
+      permissionResources: [{ action: "shell", resource: "gh issue *" }],
     });
     expect(
       (await policy.check("write", { path: "src/main.ts" }, "concurrent"))
@@ -74,22 +78,18 @@ describe("host tool permissions", () => {
     ).toBe(false);
     policy.finish("first", "bash", false);
     expect(
-      (await policy.check("bash", { command: "npm test" }, "again")).allowed,
+      (await policy.check("bash", { command: "gh issue list" }, "again"))
+        .allowed,
     ).toBe(true);
     policy.finish("again");
     expect(
-      (
-        await policy.check(
-          "bash",
-          { command: "npm test -- tests/policy.test.ts" },
-          "scoped-rerun",
-        )
-      ).allowed,
+      (await policy.check("bash", { command: "gh issue view 12" }, "rerun"))
+        .allowed,
     ).toBe(true);
-    policy.finish("scoped-rerun");
+    policy.finish("rerun");
     expect(requests).toHaveLength(1);
     expect(
-      (await policy.check("bash", { command: "npm run build" }, "different"))
+      (await policy.check("bash", { command: "gh pr list" }, "different"))
         .allowed,
     ).toBe(true);
     policy.finish("different");
@@ -202,7 +202,8 @@ describe("host tool permissions", () => {
       return "once";
     });
     expect(
-      (await policy.check("bash", { command: "npm test" }, "expired")).allowed,
+      (await policy.check("bash", { command: "gh pr view 1" }, "expired"))
+        .allowed,
     ).toBe(false);
     policy.setMode("build");
     expect(
@@ -381,5 +382,43 @@ describe("host tool permissions", () => {
         )
       ).allowed,
     ).toBe(false);
+    expect(
+      (
+        await policy.check(
+          "bash",
+          {
+            command:
+              "pnpm exec prettier --write pnpm-lock.yaml && git diff -- pnpm-lock.yaml && pnpm install --frozen-lockfile --ignore-scripts && npm ci --offline --ignore-scripts --no-audit --no-fund --prefix experiments/01-feasibility/desktop-probe",
+          },
+          "dev-chain",
+        )
+      ).allowed,
+    ).toBe(true);
+    policy.finish("dev-chain");
+    expect(
+      (
+        await policy.check(
+          "bash",
+          {
+            command:
+              'git add src/main.ts && git commit -m "ok" && cargo check --locked && ./node_modules/.bin/tsc --noEmit && npm test',
+          },
+          "dev-checks",
+        )
+      ).allowed,
+    ).toBe(true);
+    policy.finish("dev-checks");
+    for (const unsafe of [
+      "npm install left-pad",
+      "pnpm exec rm -rf src",
+      "pnpm dlx evil-pkg",
+      "git push origin main",
+      "prettier --write .env",
+      "prettier --write .rook/permissions.json",
+    ]) {
+      expect(
+        (await policy.check("bash", { command: unsafe }, unsafe)).allowed,
+      ).toBe(false);
+    }
   });
 });

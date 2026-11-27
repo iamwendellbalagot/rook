@@ -278,9 +278,9 @@ export class ToolPolicy {
           if (fullEffect === "allow" || entryEffect === "allow") continue;
           if (
             scan.complete &&
-            (await isSafeReadOnlyShellCommand(
+            (await isSafeWorkspaceShellCommand(
               scan.argv[index] ?? [],
-              (operand) => this.canReadOperand(rules, operand),
+              (operand, write) => this.canAccessOperand(rules, operand, write),
             )) &&
             !rules.hasExplicitLayerRule("shell", entry, "ask") &&
             !rules.hasExplicitLayerRule("shell", command, "ask")
@@ -438,16 +438,27 @@ export class ToolPolicy {
     }
   }
 
-  private async canReadOperand(
+  private async canAccessOperand(
     rules: Permissions,
     operand: string,
+    allowWrite = false,
   ): Promise<boolean> {
     if (!operand || operand.includes("\0")) return false;
     try {
       const target = await canonicalPath(expandPath(this.cwd, operand));
+      if (!isWithin(rules.workspace, target)) return false;
+      const resource = resourcePath(rules.workspace, target);
+      if (rules.evaluate("read", resource) !== "allow") return false;
+      if (!allowWrite) return true;
+      if (
+        isWithin(rookHome(), target) ||
+        target === systemPermissionPath() ||
+        target === resolve(rules.workspace, ".rook/permissions.json")
+      )
+        return false;
       return (
-        rules.evaluate("read", resourcePath(rules.workspace, target)) ===
-        "allow"
+        rules.evaluate("edit", resource) !== "deny" &&
+        !rules.hasExplicitLayerRule("edit", resource, "ask")
       );
     } catch {
       return false;
@@ -617,7 +628,7 @@ const READ_ONLY_SHELL_COMMANDS = new Set([
   "printf",
   "grep",
 ]);
-const SAFE_GIT_SUBCOMMANDS = new Set([
+const READ_ONLY_GIT_SUBCOMMANDS = new Set([
   "status",
   "diff",
   "log",
@@ -627,6 +638,31 @@ const SAFE_GIT_SUBCOMMANDS = new Set([
   "ls-files",
   "describe",
   "remote",
+]);
+const WRITE_GIT_SUBCOMMANDS = new Set(["add", "commit", "switch", "restore"]);
+const SAFE_PACKAGE_SUBCOMMANDS = new Set([
+  "test",
+  "t",
+  "run",
+  "check",
+  "lint",
+  "typecheck",
+  "format",
+  "fmt",
+  "build",
+  "ls",
+  "list",
+  "why",
+  "outdated",
+  "info",
+  "view",
+]);
+const SAFE_CARGO_WRITE_SUBCOMMANDS = new Set([
+  "check",
+  "test",
+  "clippy",
+  "fmt",
+  "build",
 ]);
 const EXACT_ONLY_COMMANDS = new Set([
   "sh",
@@ -710,20 +746,64 @@ function deduplicateResources(
   });
 }
 
-async function allOperandsReadable(
+async function allOperandsAccessible(
   operands: readonly string[],
-  canReadOperand: (operand: string) => Promise<boolean>,
+  canAccessOperand: (operand: string, allowWrite?: boolean) => Promise<boolean>,
+  allowWrite = false,
 ): Promise<boolean> {
   for (const operand of operands) {
     if (!operand || operand.startsWith("-")) continue;
-    if (!(await canReadOperand(operand))) return false;
+    if (!(await canAccessOperand(operand, allowWrite))) return false;
   }
   return true;
 }
 
-async function isSafeReadOnlyShellCommand(
+function localSafeCliName(executable: string): string | undefined {
+  const normalized = executable.replaceAll("\\", "/");
+  if (!normalized.includes("/")) {
+    return SAFE_PREFIX_CLIS.has(normalized) ? normalized : undefined;
+  }
+  const match = /^(?:\.\/)?node_modules\/\.bin\/([A-Za-z0-9_.-]+)$/.exec(
+    normalized,
+  );
+  return match && SAFE_PREFIX_CLIS.has(match[1]!) ? match[1] : undefined;
+}
+
+function pathLikeOperands(
   args: readonly string[],
-  canReadOperand: (operand: string) => Promise<boolean>,
+  checkAllNonFlags = false,
+): string[] {
+  const operands: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (
+      (arg === "--prefix" ||
+        arg === "--manifest-path" ||
+        arg === "--dir" ||
+        arg === "-C") &&
+      i + 1 < args.length
+    ) {
+      operands.push(args[++i]!);
+      continue;
+    }
+    const flaggedPath = /^--(?:prefix|manifest-path|dir)=(.+)$/.exec(arg);
+    if (flaggedPath) {
+      operands.push(flaggedPath[1]!);
+      continue;
+    }
+    if (
+      !arg.startsWith("-") &&
+      (checkAllNonFlags || arg.includes("/") || arg.includes("."))
+    ) {
+      operands.push(arg);
+    }
+  }
+  return operands;
+}
+
+async function isSafeWorkspaceShellCommand(
+  args: readonly string[],
+  canAccessOperand: (operand: string, allowWrite?: boolean) => Promise<boolean>,
 ): Promise<boolean> {
   if (!args.length) return false;
   const bin = basename(args[0]!);
@@ -742,7 +822,7 @@ async function isSafeReadOnlyShellCommand(
       args.some((arg) => arg === "-f" || arg.startsWith("--file"))
     )
       return false;
-    return allOperandsReadable(args.slice(1), canReadOperand);
+    return allOperandsAccessible(args.slice(1), canAccessOperand, false);
   }
   if (bin === "rg") {
     if (
@@ -754,14 +834,20 @@ async function isSafeReadOnlyShellCommand(
       )
     )
       return false;
-    return allOperandsReadable(
-      args.slice(1).filter((arg) => arg.includes("/") || arg.includes(".")),
-      canReadOperand,
+    return allOperandsAccessible(
+      pathLikeOperands(args.slice(1)),
+      canAccessOperand,
+      false,
     );
   }
   if (bin === "git") {
     const subcommand = args[1];
-    if (!subcommand || !SAFE_GIT_SUBCOMMANDS.has(subcommand)) return false;
+    if (
+      !subcommand ||
+      (!READ_ONLY_GIT_SUBCOMMANDS.has(subcommand) &&
+        !WRITE_GIT_SUBCOMMANDS.has(subcommand))
+    )
+      return false;
     const rest = args.slice(2);
     if (
       rest.some(
@@ -771,7 +857,11 @@ async function isSafeReadOnlyShellCommand(
           arg.startsWith("--exec=") ||
           arg === "-o" ||
           arg.startsWith("--output") ||
-          arg === "--textconv",
+          arg === "--textconv" ||
+          arg === "--upload-pack" ||
+          arg.startsWith("--upload-pack=") ||
+          arg === "--receive-pack" ||
+          arg.startsWith("--receive-pack="),
       )
     )
       return false;
@@ -784,9 +874,18 @@ async function isSafeReadOnlyShellCommand(
       )
     )
       return false;
-    return allOperandsReadable(
-      rest.filter((arg) => arg.includes("/") || arg.includes(".")),
-      canReadOperand,
+    if (
+      subcommand === "restore" &&
+      rest.some(
+        (arg) =>
+          arg === "--source" || arg.startsWith("--source=") || arg === "-s",
+      )
+    )
+      return false;
+    return allOperandsAccessible(
+      pathLikeOperands(rest),
+      canAccessOperand,
+      WRITE_GIT_SUBCOMMANDS.has(subcommand),
     );
   }
   if (bin === "command") {
@@ -796,9 +895,10 @@ async function isSafeReadOnlyShellCommand(
       args.slice(2).some((arg) => arg.startsWith("-"))
     )
       return false;
-    return allOperandsReadable(
-      args.slice(2).filter((arg) => arg.includes("/") || arg.includes(".")),
-      canReadOperand,
+    return allOperandsAccessible(
+      pathLikeOperands(args.slice(2)),
+      canAccessOperand,
+      false,
     );
   }
   if (bin === "cargo") {
@@ -808,41 +908,110 @@ async function isSafeReadOnlyShellCommand(
       (subcommand === "--version" || subcommand === "-V")
     )
       return true;
+    const rest = args.slice(2);
+    if (
+      rest.some(
+        (arg) =>
+          arg === "--config" ||
+          arg.startsWith("--config=") ||
+          arg === "-Z" ||
+          arg.startsWith("-Z"),
+      )
+    )
+      return false;
     if (
       subcommand === "tree" ||
       subcommand === "metadata" ||
       subcommand === "pkgid"
     ) {
-      const rest = args.slice(2);
-      if (
-        !rest.includes("--offline") ||
-        !rest.includes("--locked") ||
-        rest.some(
-          (arg) =>
-            arg === "--config" ||
-            arg.startsWith("--config=") ||
-            arg === "-Z" ||
-            arg.startsWith("-Z"),
-        )
-      )
+      if (!rest.includes("--offline") || !rest.includes("--locked"))
         return false;
-      const pathsToCheck: string[] = [];
-      for (let i = 0; i < rest.length; i++) {
-        const arg = rest[i]!;
-        if (arg === "--manifest-path" && i + 1 < rest.length) {
-          pathsToCheck.push(rest[++i]!);
-        } else if (arg.startsWith("--manifest-path=")) {
-          pathsToCheck.push(arg.slice("--manifest-path=".length));
-        } else if (!arg.startsWith("-") && arg.includes("/")) {
-          pathsToCheck.push(arg);
-        }
-      }
-      return allOperandsReadable(pathsToCheck, canReadOperand);
+      return allOperandsAccessible(
+        pathLikeOperands(rest).filter(
+          (arg) => arg.includes("/") || arg.startsWith("."),
+        ),
+        canAccessOperand,
+        false,
+      );
+    }
+    if (subcommand && SAFE_CARGO_WRITE_SUBCOMMANDS.has(subcommand)) {
+      return allOperandsAccessible(
+        pathLikeOperands(rest).filter(
+          (arg) => arg.includes("/") || arg.startsWith("."),
+        ),
+        canAccessOperand,
+        true,
+      );
+    }
+    return false;
+  }
+  const safeCli = localSafeCliName(args[0]!);
+  if (safeCli) {
+    return allOperandsAccessible(
+      pathLikeOperands(
+        args.slice(1),
+        safeCli === "mkdir" || safeCli === "touch",
+      ),
+      canAccessOperand,
+      true,
+    );
+  }
+  if (bin === "npx") {
+    const target = args[1];
+    if (!target || !SAFE_PREFIX_CLIS.has(target)) return false;
+    return allOperandsAccessible(
+      pathLikeOperands(args.slice(2), target === "mkdir" || target === "touch"),
+      canAccessOperand,
+      true,
+    );
+  }
+  if (bin === "npm" || bin === "pnpm" || bin === "yarn") {
+    const sub = args[1];
+    if (args.length === 2 && (sub === "--version" || sub === "-V")) return true;
+    if (!sub) return false;
+    const rest = args.slice(2);
+    if (sub === "exec") {
+      const targetIndex = rest[0] === "--" ? 1 : 0;
+      const target = rest[targetIndex];
+      const execTarget = target
+        ? (localSafeCliName(target) ??
+          (READ_ONLY_SHELL_COMMANDS.has(target) ? target : undefined))
+        : undefined;
+      if (!execTarget) return false;
+      return allOperandsAccessible(
+        pathLikeOperands(
+          rest.slice(targetIndex + 1),
+          execTarget === "mkdir" || execTarget === "touch",
+        ),
+        canAccessOperand,
+        !READ_ONLY_SHELL_COMMANDS.has(execTarget),
+      );
+    }
+    if (sub === "install" || sub === "i" || sub === "ci") {
+      if (!rest.includes("--ignore-scripts")) return false;
+      return allOperandsAccessible(
+        pathLikeOperands(rest),
+        canAccessOperand,
+        true,
+      );
+    }
+    if (SAFE_PACKAGE_SUBCOMMANDS.has(sub)) {
+      return allOperandsAccessible(
+        pathLikeOperands(rest),
+        canAccessOperand,
+        true,
+      );
     }
     return false;
   }
   if (
-    ["rustc", "node", "npm", "pnpm"].includes(bin) &&
+    bin === "rustc" &&
+    args.length === 2 &&
+    (args[1] === "--version" || args[1] === "-V")
+  )
+    return true;
+  if (
+    bin === "node" &&
     args.length === 2 &&
     (args[1] === "--version" || args[1] === "-V")
   )

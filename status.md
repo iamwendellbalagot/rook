@@ -1,6 +1,11 @@
 # Work Handoff Status
 
-## Current handoff — eliminate context-handoff inspection loops and duplicate instructions (2026-11-27)
+## Current handoff — auto-allow routine workspace dev commands in Build mode (2026-11-27)
+
+- **Workspace dev shell auto-allow (`src/policy/tool-policy.ts`, `tests/policy/tool-policy.test.ts`):** Expanded `isSafeWorkspaceShellCommand()` + `canAccessOperand()` so Build mode runs harmless workspace workflows with zero approval popups—covering local `git` (`add`, `commit`, `switch`, `restore`, plus existing read-only subcommands), safe dev CLIs (`prettier`, `eslint`, `biome`, `tsc`, `vitest`, `jest`, `pytest`, `rustc`, `rustfmt`, `mkdir`, `touch`, `./node_modules/.bin/<cli>`), `npx <safe-cli>`, `npm`/`pnpm`/`yarn` (`test`, `run`, `check`, `lint`, `typecheck`, `format`, `build`, `ls`/`why`/`info`, `exec <safe-cli>`, and `install`/`ci` with `--ignore-scripts`), and `cargo check/test/clippy/fmt/build`—while preserving explicit layer `ask`/`deny` overrides and still prompting on `publish`, `dlx`, installs without `--ignore-scripts`, `git push`, `rm`/interpreters, external directories, and sensitive/config paths (`.env`, `.rook/permissions.json`).
+- Validated with `npx vitest run tests/policy/tool-policy.test.ts tests/policy/permissions.test.ts tests/pi/bash-tool.test.ts tests/protocol/stdio.test.ts tests/pty/rook-tui.test.ts` (5 files: 84 passed, 1 platform-skipped), `npm run typecheck`, `npm run build`, Prettier, and `git diff --check`. Unrelated full-suite checks were not run.
+
+## Prior handoff — eliminate context-handoff inspection loops and duplicate instructions (2026-11-27)
 
 - **Compaction/resume-only task handoff (`src/pi/task-state.ts`, `tests/pi/task-state.test.ts`):** Scoped `createTaskStateExtension` so `rook-task-handoff` (`"Untrusted durable task handoff; revalidate files and verification freshness..."`) injects only when resuming prior saved/interrupted task state or after `session_compact`, clearing on settled non-aborted runs instead of firing on every normal LLM turn.
 - **Deduplicated repository instructions (`src/pi/pi-agent-gateway.ts`, `src/repo/instructions.ts`):** Disabled Pi's built-in duplicate `<project_context>` `AGENTS.md` loader (`noContextFiles: true`) so `rook-repository-instructions` is the single symlink-safe instruction carrier, and left `event.messages` untouched in `pi.on("context")` when `rook-repository-instructions` is already up to date.
