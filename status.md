@@ -1,6 +1,11 @@
 # Work Handoff Status
 
-## Current handoff — auto-allow routine workspace dev commands in Build mode (2026-11-27)
+## Current handoff — parse leading flags before CLI subcommands (2026-11-27)
+
+- **Leading option parsing (`src/policy/tool-policy.ts`, `tests/policy/tool-policy.test.ts`):** Added `splitSubcommand()` for `git`, `cargo`, and `npm`/`pnpm`/`yarn` so safe leading options (such as `pnpm --offline why ...`, `git -C <dir> status`, `--dir`, `--prefix`, `--filter`, `--manifest-path`, `--target`) no longer mask the subcommand while still rejecting dangerous leading flags (`git -c`, `--exec*`, `--git-dir*`, `--work-tree*`, `--config*`, `cargo -Z`).
+- Validated with `npx vitest run tests/policy/tool-policy.test.ts tests/policy/permissions.test.ts` (2 files: 18 passed), `npm run typecheck`, `npm run build`, Prettier, and `git diff --check`. Unrelated full-suite checks were not run.
+
+## Prior handoff — auto-allow routine workspace dev commands in Build mode (2026-11-27)
 
 - **Workspace dev shell auto-allow (`src/policy/tool-policy.ts`, `tests/policy/tool-policy.test.ts`):** Expanded `isSafeWorkspaceShellCommand()` + `canAccessOperand()` so Build mode runs harmless workspace workflows with zero approval popups—covering local `git` (`add`, `commit`, `switch`, `restore`, plus existing read-only subcommands), safe dev CLIs (`prettier`, `eslint`, `biome`, `tsc`, `vitest`, `jest`, `pytest`, `rustc`, `rustfmt`, `mkdir`, `touch`, `./node_modules/.bin/<cli>`), `npx <safe-cli>`, `npm`/`pnpm`/`yarn` (`test`, `run`, `check`, `lint`, `typecheck`, `format`, `build`, `ls`/`why`/`info`, `exec <safe-cli>`, and `install`/`ci` with `--ignore-scripts`), and `cargo check/test/clippy/fmt/build`—while preserving explicit layer `ask`/`deny` overrides and still prompting on `publish`, `dlx`, installs without `--ignore-scripts`, `git push`, `rm`/interpreters, external directories, and sensitive/config paths (`.env`, `.rook/permissions.json`).
 - Validated with `npx vitest run tests/policy/tool-policy.test.ts tests/policy/permissions.test.ts tests/pi/bash-tool.test.ts tests/protocol/stdio.test.ts tests/pty/rook-tui.test.ts` (5 files: 84 passed, 1 platform-skipped), `npm run typecheck`, `npm run build`, Prettier, and `git diff --check`. Unrelated full-suite checks were not run.

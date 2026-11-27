@@ -408,6 +408,19 @@ describe("host tool permissions", () => {
       ).allowed,
     ).toBe(true);
     policy.finish("dev-checks");
+    expect(
+      (
+        await policy.check(
+          "bash",
+          {
+            command:
+              "pnpm --offline why dompurify; cargo tree --manifest-path src-tauri/Cargo.toml --locked --offline --target all -i glib; git -C src status",
+          },
+          "leading-flags",
+        )
+      ).allowed,
+    ).toBe(true);
+    policy.finish("leading-flags");
     for (const unsafe of [
       "npm install left-pad",
       "pnpm exec rm -rf src",

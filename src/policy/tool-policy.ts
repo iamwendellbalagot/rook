@@ -769,6 +769,34 @@ function localSafeCliName(executable: string): string | undefined {
   return match && SAFE_PREFIX_CLIS.has(match[1]!) ? match[1] : undefined;
 }
 
+const LEADING_VALUE_OPTIONS = new Set([
+  "-C",
+  "--dir",
+  "--prefix",
+  "--filter",
+  "--manifest-path",
+  "--target",
+]);
+
+function splitSubcommand(
+  args: readonly string[],
+  unsafeLeadingFlag: (flag: string) => boolean = () => false,
+): { subcommand?: string; rest: string[] } {
+  const rest: string[] = [];
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i]!;
+    if (!arg.startsWith("-")) {
+      return { subcommand: arg, rest: [...rest, ...args.slice(i + 1)] };
+    }
+    if (unsafeLeadingFlag(arg)) return { rest: [] };
+    rest.push(arg);
+    if (LEADING_VALUE_OPTIONS.has(arg) && i + 1 < args.length) {
+      rest.push(args[++i]!);
+    }
+  }
+  return { rest };
+}
+
 function pathLikeOperands(
   args: readonly string[],
   checkAllNonFlags = false,
@@ -776,14 +804,11 @@ function pathLikeOperands(
   const operands: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (
-      (arg === "--prefix" ||
-        arg === "--manifest-path" ||
-        arg === "--dir" ||
-        arg === "-C") &&
-      i + 1 < args.length
-    ) {
-      operands.push(args[++i]!);
+    if (LEADING_VALUE_OPTIONS.has(arg) && i + 1 < args.length) {
+      const val = args[++i]!;
+      if (arg !== "--target" && arg !== "--filter") {
+        operands.push(val);
+      }
       continue;
     }
     const flaggedPath = /^--(?:prefix|manifest-path|dir)=(.+)$/.exec(arg);
@@ -841,14 +866,21 @@ async function isSafeWorkspaceShellCommand(
     );
   }
   if (bin === "git") {
-    const subcommand = args[1];
+    const { subcommand, rest } = splitSubcommand(
+      args,
+      (flag) =>
+        flag === "-c" ||
+        flag.startsWith("--exec") ||
+        flag.startsWith("--git-dir") ||
+        flag.startsWith("--work-tree") ||
+        flag.startsWith("--config"),
+    );
     if (
       !subcommand ||
       (!READ_ONLY_GIT_SUBCOMMANDS.has(subcommand) &&
         !WRITE_GIT_SUBCOMMANDS.has(subcommand))
     )
       return false;
-    const rest = args.slice(2);
     if (
       rest.some(
         (arg) =>
@@ -902,13 +934,9 @@ async function isSafeWorkspaceShellCommand(
     );
   }
   if (bin === "cargo") {
-    const subcommand = args[1];
-    if (
-      args.length === 2 &&
-      (subcommand === "--version" || subcommand === "-V")
-    )
+    if (args.length === 2 && (args[1] === "--version" || args[1] === "-V"))
       return true;
-    const rest = args.slice(2);
+    const { subcommand, rest } = splitSubcommand(args);
     if (
       rest.some(
         (arg) =>
@@ -966,10 +994,10 @@ async function isSafeWorkspaceShellCommand(
     );
   }
   if (bin === "npm" || bin === "pnpm" || bin === "yarn") {
-    const sub = args[1];
-    if (args.length === 2 && (sub === "--version" || sub === "-V")) return true;
+    if (args.length === 2 && (args[1] === "--version" || args[1] === "-V"))
+      return true;
+    const { subcommand: sub, rest } = splitSubcommand(args);
     if (!sub) return false;
-    const rest = args.slice(2);
     if (sub === "exec") {
       const targetIndex = rest[0] === "--" ? 1 : 0;
       const target = rest[targetIndex];
