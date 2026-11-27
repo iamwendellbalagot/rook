@@ -71,7 +71,12 @@ export function createPlanInspectionTool(cwd: string) {
         );
       } else if (action === "diff") {
         const paths = changedRepoFiles(cwd);
-        const safe = paths.filter(isSafeRepoPath);
+        let safe = paths.filter(isSafeRepoPath);
+        if (input.path) {
+          if (!isSafeRepoPath(input.path))
+            throw new Error("A safe repository-relative path is required.");
+          safe = safe.filter((entry) => entry === input.path);
+        }
         if (!safe.length) return result("No inspectable tracked changes.");
         args = [
           "--literal-pathspecs",
@@ -478,7 +483,7 @@ function runGit(cwd: string, args: string[]): string {
       cwd,
       encoding: "utf8",
       timeout: 3000,
-      maxBuffer: MAX_OUTPUT + 1,
+      maxBuffer: 2 * 1024 * 1024,
       windowsHide: true,
       env: {
         PATH: process.env.PATH ?? "",
@@ -491,7 +496,16 @@ function runGit(cwd: string, args: string[]): string {
       },
     },
   );
-  if (result.error) throw result.error;
+  if (result.error) {
+    if (
+      (result.error as NodeJS.ErrnoException).code === "ENOBUFS" &&
+      typeof result.stdout === "string" &&
+      result.stdout.length > 0
+    ) {
+      return result.stdout;
+    }
+    throw result.error;
+  }
   if (result.status !== 0)
     throw new Error((result.stderr || "Git inspection failed.").trim());
   return result.stdout;

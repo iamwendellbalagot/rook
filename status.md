@@ -1,6 +1,12 @@
 # Work Handoff Status
 
-## Current handoff — parse leading flags before CLI subcommands (2026-11-27)
+## Current handoff — scope rook_inspect diff by path, avoid ENOBUFS, and warn against parallel bash calls (2026-11-27)
+
+- **`rook_inspect diff` (`src/pi/plan-inspection-tool.ts`):** Scoped `action: "diff"` by optional safe `input.path`, raised `spawnSync` `maxBuffer` to `2 MiB`, and returned partial `stdout` when `ENOBUFS` triggers before `limitOutput()` truncates at `50 KiB`.
+- **Sequential bash guidance (`src/pi/bash-tool.ts`):** Clarified in `bash` tool description to run shell commands one at a time (`&&`/`;`) since concurrent `bash` calls are rejected by `ToolPolicy`.
+- Validated with `npx vitest run tests/pi/execution-policy.test.ts tests/pi/bash-tool.test.ts`, `npm run typecheck`, `npm run build`, Prettier, and `git diff --check`. Unrelated full-suite checks were not run.
+
+## Prior handoff — parse leading flags before CLI subcommands (2026-11-27)
 
 - **Leading option parsing (`src/policy/tool-policy.ts`, `tests/policy/tool-policy.test.ts`):** Added `splitSubcommand()` for `git`, `cargo`, and `npm`/`pnpm`/`yarn` so safe leading options (such as `pnpm --offline why ...`, `git -C <dir> status`, `--dir`, `--prefix`, `--filter`, `--manifest-path`, `--target`) no longer mask the subcommand while still rejecting dangerous leading flags (`git -c`, `--exec*`, `--git-dir*`, `--work-tree*`, `--config*`, `cargo -Z`).
 - Validated with `npx vitest run tests/policy/tool-policy.test.ts tests/policy/permissions.test.ts` (2 files: 18 passed), `npm run typecheck`, `npm run build`, Prettier, and `git diff --check`. Unrelated full-suite checks were not run.

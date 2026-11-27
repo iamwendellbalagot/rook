@@ -93,7 +93,7 @@ export function createRookBashTool(
       }
     },
     promptSnippet: "Run approved terminal commands in build mode.",
-    description: `${tool.description}${predictionDescription} Rook requires Build mode. Commands are checked against configured tool permissions and higher-authority policies. Host execution has the user's filesystem and network authority, NOT OS isolation. Output streams live and presentation limits do not kill commands. Timeout defaults to ${DEFAULT_SHELL_TIMEOUT}s; maximum ${MAX_SHELL_TIMEOUT}s.`,
+    description: `${tool.description}${predictionDescription} Rook requires Build mode. Commands are checked against configured tool permissions and higher-authority policies. Run bash calls one at a time (chain related checks with && or ;); concurrent bash calls are rejected. Host execution has the user's filesystem and network authority, NOT OS isolation. Output streams live and presentation limits do not kill commands. Timeout defaults to ${DEFAULT_SHELL_TIMEOUT}s; maximum ${MAX_SHELL_TIMEOUT}s.`,
     parameters: {
       ...tool.parameters,
       properties: {
