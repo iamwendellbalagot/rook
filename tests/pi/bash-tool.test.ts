@@ -139,8 +139,14 @@ describe("Rook's Pi bash tool", () => {
     }
   });
 
-  it("retains Pi's model-output truncation for noisy commands", async () => {
-    const tool = createRookBashTool(process.cwd(), { sandbox: false });
+  it("retains Pi's model-output truncation for noisy commands and reports created log artifacts", async () => {
+    const artifacts: string[] = [];
+    const tool = createRookBashTool(process.cwd(), {
+      sandbox: false,
+      onArtifact: (artifact) => {
+        artifacts.push(artifact);
+      },
+    });
     const result = await tool.execute(
       "output",
       { command: nodeCommand("console.log('x'.repeat(70000))") },
@@ -148,16 +154,21 @@ describe("Rook's Pi bash tool", () => {
       undefined,
       {} as never,
     );
+    const details = result.details as
+      | { truncation?: { truncated?: boolean }; fullOutputPath?: string }
+      | undefined;
     try {
-      expect(result.details?.truncation?.truncated).toBe(true);
+      expect(details?.truncation?.truncated).toBe(true);
       expect(result.content[0]).toMatchObject({
         text: expect.stringContaining("Full output:"),
       });
+      if (details?.fullOutputPath)
+        expect(artifacts).toContain(details.fullOutputPath);
       const text = result.content[0];
       if (text?.type === "text") expect(text.text.length).toBeLessThan(53000);
     } finally {
-      if (result.details?.fullOutputPath)
-        await rm(result.details.fullOutputPath, { force: true });
+      if (details?.fullOutputPath)
+        await rm(details.fullOutputPath, { force: true });
     }
   });
 

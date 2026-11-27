@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { lstat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import {
+  dirname,
+  isAbsolute,
+  basename,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import type {
   ExtensionAPI,
   InlineExtension,
@@ -40,6 +47,7 @@ export class ToolPolicy {
   private readonly decisions: PermissionDecision[] = [];
   private readonly active = new Set<string>();
   private readonly grants: SessionPermissionGrant[] = [];
+  private readonly sessionArtifacts = new Set<string>();
   private generation = 0;
   private permissions?: Promise<Permissions>;
   private externalAccessPrompt:
@@ -57,7 +65,18 @@ export class ToolPolicy {
     await this.rules();
   }
   async bindSession(session: string): Promise<void> {
+    this.sessionArtifacts.clear();
     await this.fileRecovery.bindSession(session);
+  }
+  async allowSessionArtifact(path: string): Promise<void> {
+    if (!path) return;
+    try {
+      this.sessionArtifacts.add(
+        await canonicalPath(expandPath(this.cwd, path)),
+      );
+    } catch {
+      /* ignore unresolvable artifact paths */
+    }
   }
   private rules(): Promise<Permissions> {
     return (this.permissions ??= Permissions.load(this.cwd));
@@ -101,12 +120,6 @@ export class ToolPolicy {
   getMode(): PermissionMode {
     return this.mode;
   }
-  // Kept as compatibility methods for old callers; sandbox grants are never migrated.
-  setSandboxShell(_enabled: boolean): void {}
-  isSandboxShellEnabled(): boolean {
-    return false;
-  }
-  setSandboxRuntimeAvailable(_available: boolean): void {}
   getDecisions(): PermissionDecision[] {
     return this.decisions.map((item) => ({ ...item }));
   }
@@ -143,15 +156,10 @@ export class ToolPolicy {
     }
     return (await this.rules()).revoke(id);
   }
-  setMcpUserAuthorization(_prompt: string): void {
-    this.generation++;
-  }
-  clearMcpUserAuthorization(): void {
-    this.generation++;
-  }
   clearSessionPermissionGrants(): void {
     this.generation++;
     this.grants.length = 0;
+    this.sessionArtifacts.clear();
     void this.rules().then((rules) => rules.clearSession());
   }
   async canRead(path: string): Promise<boolean> {
@@ -209,9 +217,9 @@ export class ToolPolicy {
       ].includes(name);
     if (this.mode !== "build" && (mutation || shell || mcp || !knownRead))
       return "Plan mode blocks mutations, shell, MCP, and tools with unknown effects; switch to Build mode.";
-    if ((mutation || shell || INSPECT_TOOLS.has(name)) && this.active.size)
+    const reserved = mutation || shell;
+    if (reserved && this.active.size)
       return "Another file mutation or shell command is active; concurrent execution is denied.";
-    if (mutation || shell || INSPECT_TOOLS.has(name)) this.active.add(id);
     if (name === "powershell")
       return "PowerShell is not enabled; use the bash tool.";
     if (
@@ -222,129 +230,171 @@ export class ToolPolicy {
       return "Aggregate inspection is disabled by scoped read restrictions; use individually permission-checked reads or rook_search.";
     if (mcp && !/^mcp__[a-zA-Z0-9_-]+__[a-zA-Z0-9_.-]+$/.test(name))
       return "Malformed MCP tool name.";
-    const resources: PermissionResource[] = [];
-    let request: ExternalAccessRequest;
-    let remember = true;
+    const rawCommand = shell ? input.command : undefined;
     if (shell) {
-      const command = input.command;
       if (
-        typeof command !== "string" ||
-        !command.trim() ||
-        command.length > MAX_SHELL_COMMAND_LENGTH ||
-        /[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(command)
+        typeof rawCommand !== "string" ||
+        !rawCommand.trim() ||
+        rawCommand.length > MAX_SHELL_COMMAND_LENGTH ||
+        /[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(
+          rawCommand,
+        )
       )
         return "A bounded shell command without control codes is required.";
-      const timeoutSeconds = shellTimeout(input.timeout);
-      const scan = scanShell(command);
-      if (!scan.complete && rules.hasShellDenials())
-        return "Shell syntax cannot be reliably checked against configured denials; execution is denied.";
-      resources.push(
-        ...[...new Set([command, ...scan.commands])].map((resource) => ({
-          action: "shell",
-          resource,
-        })),
-      );
-      for (const path of scan.paths) {
-        const target = await canonicalPath(expandPath(this.cwd, path));
-        if (!isWithin(rules.workspace, target))
-          resources.push({
-            action: "external_directory",
-            resource: `${await directoryBoundary(target)}/*`,
-          });
-      }
-      if (!scan.complete) {
-        remember = false;
-        resources.push({ action: "external_directory", resource: "*" });
-      }
-      request = {
-        toolName: "bash",
-        path: rules.workspace,
-        folderPath: rules.workspace,
-        access: "execute",
-        command,
-        timeoutSeconds,
-        sandboxed: false,
-        reason: scan.complete
-          ? "Host execution: command inspection is best effort, not isolation."
-          : "Dynamic or unsupported shell syntax: explicit one-time approval required; nested effects cannot be inferred.",
-      };
-    } else if (READ_TOOLS.has(name) || mutation) {
-      const path =
-        typeof input.path === "string" ? input.path : mutation ? "" : ".";
-      if (!path || path.includes("\0")) return "A valid path is required.";
-      const target = await canonicalPath(expandPath(this.cwd, path));
-      const folderPath = await directoryBoundary(target);
-      if (
-        mutation &&
-        (isWithin(rookHome(), target) ||
-          target === systemPermissionPath() ||
-          target === resolve(rules.workspace, ".rook/permissions.json"))
-      )
-        return "Agent file tools cannot modify permission configuration or saved approvals; edit these settings yourself.";
-      resources.push({
-        action: mutation ? "edit" : "read",
-        resource: resourcePath(rules.workspace, target),
-      });
-      if (name === "find")
-        resources.push({
-          action: "glob",
-          resource: typeof input.pattern === "string" ? input.pattern : "*",
-        });
-      if (!isWithin(rules.workspace, target))
-        resources.push({
-          action: "external_directory",
-          resource: `${folderPath}/*`,
-        });
-      request = {
-        toolName: name,
-        path: target,
-        folderPath,
-        access: mutation ? "write" : "read",
-      };
-    } else {
-      const action =
-        name === "rook_search"
-          ? "grep"
-          : name === "rook_agent"
-            ? "subagent"
-            : name;
-      resources.push({
-        action,
-        resource:
-          name === "rook_agent" && typeof input.name === "string"
-            ? input.name
-            : typeof input.query === "string"
-              ? input.query
-              : "*",
-      });
-      request = mcp
-        ? {
-            toolName: name,
-            serverName: name.split("__")[1]!,
-            access: "mcp",
-            inputSummary: summarizeInput(input),
-          }
-        : {
-            toolName: name,
-            sourceName: `registered:${name}`,
-            access: "tool",
-            inputSummary: summarizeInput(input),
-            reason: "Tool permission requires approval.",
-          };
     }
-    const effects = resources.map((item) =>
-      rules.evaluate(item.action, item.resource),
-    );
-    if (effects.includes("deny"))
-      return "Blocked by configured permission or policy.";
-    const pending = resources.filter(
-      (_item, index) => effects[index] === "ask",
-    );
-    if (!remember && !pending.length) pending.push(...resources);
-    const reserved = mutation || shell || INSPECT_TOOLS.has(name);
+    const rawPath =
+      READ_TOOLS.has(name) || mutation
+        ? typeof input.path === "string"
+          ? input.path
+          : mutation
+            ? ""
+            : "."
+        : undefined;
+    if (
+      (READ_TOOLS.has(name) || mutation) &&
+      (!rawPath || rawPath.includes("\0"))
+    )
+      return "A valid path is required.";
+
     if (reserved) this.active.add(id);
     let allowed = false;
     try {
+      const resources: PermissionResource[] = [];
+      let request: ExternalAccessRequest;
+      let remember = true;
+      if (shell) {
+        const command = rawCommand as string;
+        const timeoutSeconds = shellTimeout(input.timeout);
+        const scan = scanShell(command);
+        if (!scan.complete && rules.hasShellDenials())
+          return "Shell syntax cannot be reliably checked against configured denials; execution is denied.";
+        const fullEffect = rules.evaluate("shell", command);
+        if (fullEffect === "deny")
+          return "Blocked by configured permission or policy.";
+        for (const [index, entry] of scan.commands.entries()) {
+          const entryEffect = rules.evaluate("shell", entry);
+          if (entryEffect === "deny")
+            return "Blocked by configured permission or policy.";
+          if (fullEffect === "allow" || entryEffect === "allow") continue;
+          if (
+            scan.complete &&
+            (await isSafeReadOnlyShellCommand(
+              scan.argv[index] ?? [],
+              (operand) => this.canReadOperand(rules, operand),
+            )) &&
+            !rules.hasExplicitLayerRule("shell", entry, "ask") &&
+            !rules.hasExplicitLayerRule("shell", command, "ask")
+          )
+            continue;
+          resources.push({
+            action: "shell",
+            resource: scan.complete
+              ? shellGrantPattern(scan.argv[index] ?? [entry], entry)
+              : entry,
+          });
+        }
+        if (!scan.complete) {
+          remember = false;
+          if (!resources.some((item) => item.action === "shell"))
+            resources.push({ action: "shell", resource: command });
+        }
+        for (const path of scan.paths) {
+          const target = await canonicalPath(expandPath(this.cwd, path));
+          if (!isWithin(rules.workspace, target))
+            resources.push({
+              action: "external_directory",
+              resource: `${await directoryBoundary(target)}/*`,
+            });
+        }
+        if (!scan.complete)
+          resources.push({ action: "external_directory", resource: "*" });
+        request = {
+          toolName: "bash",
+          path: rules.workspace,
+          folderPath: rules.workspace,
+          access: "execute",
+          command,
+          timeoutSeconds,
+          sandboxed: false,
+          reason: scan.complete
+            ? "Host execution: command inspection is best effort, not isolation."
+            : "Dynamic or unsupported shell syntax: explicit one-time approval required; nested effects cannot be inferred.",
+        };
+      } else if (READ_TOOLS.has(name) || mutation) {
+        const target = await canonicalPath(
+          expandPath(this.cwd, rawPath as string),
+        );
+        const folderPath = await directoryBoundary(target);
+        if (
+          mutation &&
+          (isWithin(rookHome(), target) ||
+            target === systemPermissionPath() ||
+            target === resolve(rules.workspace, ".rook/permissions.json"))
+        )
+          return "Agent file tools cannot modify permission configuration or saved approvals; edit these settings yourself.";
+        resources.push({
+          action: mutation ? "edit" : "read",
+          resource: resourcePath(rules.workspace, target),
+        });
+        if (name === "find")
+          resources.push({
+            action: "glob",
+            resource: typeof input.pattern === "string" ? input.pattern : "*",
+          });
+        const isSessionArtifact =
+          name === "read" && this.sessionArtifacts.has(target);
+        if (!isWithin(rules.workspace, target) && !isSessionArtifact)
+          resources.push({
+            action: "external_directory",
+            resource: `${folderPath}/*`,
+          });
+        request = {
+          toolName: name,
+          path: target,
+          folderPath,
+          access: mutation ? "write" : "read",
+        };
+      } else {
+        const action =
+          name === "rook_search"
+            ? "grep"
+            : name === "rook_agent"
+              ? "subagent"
+              : name;
+        resources.push({
+          action,
+          resource:
+            name === "rook_agent" && typeof input.name === "string"
+              ? input.name
+              : typeof input.query === "string"
+                ? input.query
+                : "*",
+        });
+        request = mcp
+          ? {
+              toolName: name,
+              serverName: name.split("__")[1]!,
+              access: "mcp",
+              inputSummary: summarizeInput(input),
+            }
+          : {
+              toolName: name,
+              sourceName: `registered:${name}`,
+              access: "tool",
+              inputSummary: summarizeInput(input),
+              reason: "Tool permission requires approval.",
+            };
+      }
+      const uniqueResources = deduplicateResources(resources);
+      const effects = uniqueResources.map((item) =>
+        rules.evaluate(item.action, item.resource),
+      );
+      if (effects.includes("deny"))
+        return "Blocked by configured permission or policy.";
+      const pending = uniqueResources.filter(
+        (_item, index) => effects[index] === "ask",
+      );
+      if (!remember && !pending.length) pending.push(...uniqueResources);
       if (pending.length) {
         const handler = this.externalAccessPrompt;
         if (!handler)
@@ -385,6 +435,22 @@ export class ToolPolicy {
       return "Allowed by Rook permissions; shell and integrations run with host authority, not OS isolation.";
     } finally {
       if (!allowed && reserved) this.active.delete(id);
+    }
+  }
+
+  private async canReadOperand(
+    rules: Permissions,
+    operand: string,
+  ): Promise<boolean> {
+    if (!operand || operand.includes("\0")) return false;
+    try {
+      const target = await canonicalPath(expandPath(this.cwd, operand));
+      return (
+        rules.evaluate("read", resourcePath(rules.workspace, target)) ===
+        "allow"
+      );
+    } catch {
+      return false;
     }
   }
 }
@@ -522,4 +588,242 @@ function summarizeInput(input: Record<string, unknown>): string {
   } catch {
     return "<unavailable>";
   }
+}
+
+const READ_ONLY_SHELL_COMMANDS = new Set([
+  "pwd",
+  "whoami",
+  "id",
+  "uname",
+  "date",
+  "which",
+  "true",
+  "false",
+  "basename",
+  "dirname",
+  "wc",
+  "head",
+  "tail",
+  "sort",
+  "uniq",
+  "cut",
+  "tr",
+  "ls",
+  "cat",
+  "stat",
+  "file",
+  "readlink",
+  "echo",
+  "printf",
+  "grep",
+]);
+const SAFE_GIT_SUBCOMMANDS = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "branch",
+  "rev-parse",
+  "ls-files",
+  "describe",
+  "remote",
+]);
+const EXACT_ONLY_COMMANDS = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "ksh",
+  "fish",
+  "python",
+  "python3",
+  "node",
+  "deno",
+  "bun",
+  "ruby",
+  "perl",
+  "php",
+  "env",
+  "sudo",
+  "su",
+  "doas",
+  "eval",
+  "exec",
+  "xargs",
+  "find",
+  "curl",
+  "wget",
+  "ssh",
+  "scp",
+  "rsync",
+  "rm",
+  "rmdir",
+  "mv",
+  "cp",
+  "chmod",
+  "chown",
+  "dd",
+  "mkfs",
+  "kill",
+  "pkill",
+  "killall",
+]);
+const SUBCOMMAND_RUNNERS = new Set([
+  "git",
+  "npm",
+  "pnpm",
+  "yarn",
+  "cargo",
+  "rustup",
+  "go",
+  "docker",
+  "kubectl",
+  "gh",
+  "tauri",
+  "uv",
+  "pip",
+  "pip3",
+]);
+const SAFE_PREFIX_CLIS = new Set([
+  "vitest",
+  "jest",
+  "pytest",
+  "tsc",
+  "eslint",
+  "prettier",
+  "biome",
+  "rustc",
+  "rustfmt",
+  "mkdir",
+  "touch",
+]);
+
+function deduplicateResources(
+  resources: PermissionResource[],
+): PermissionResource[] {
+  const seen = new Set<string>();
+  return resources.filter((item) => {
+    const key = `${item.action}\0${item.resource}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+async function allOperandsReadable(
+  operands: readonly string[],
+  canReadOperand: (operand: string) => Promise<boolean>,
+): Promise<boolean> {
+  for (const operand of operands) {
+    if (!operand || operand.startsWith("-")) continue;
+    if (!(await canReadOperand(operand))) return false;
+  }
+  return true;
+}
+
+async function isSafeReadOnlyShellCommand(
+  args: readonly string[],
+  canReadOperand: (operand: string) => Promise<boolean>,
+): Promise<boolean> {
+  if (!args.length) return false;
+  const bin = basename(args[0]!);
+  if (READ_ONLY_SHELL_COMMANDS.has(bin)) {
+    if (bin === "echo" || bin === "printf") return true;
+    if (
+      bin === "sort" &&
+      args.some(
+        (arg) =>
+          arg === "-o" || arg.startsWith("-o") || arg.startsWith("--output"),
+      )
+    )
+      return false;
+    if (
+      bin === "grep" &&
+      args.some((arg) => arg === "-f" || arg.startsWith("--file"))
+    )
+      return false;
+    return allOperandsReadable(args.slice(1), canReadOperand);
+  }
+  if (bin === "rg") {
+    if (
+      args.some(
+        (arg) =>
+          arg === "--pre" ||
+          arg.startsWith("--pre=") ||
+          arg.startsWith("--pre-glob"),
+      )
+    )
+      return false;
+    return allOperandsReadable(
+      args.slice(1).filter((arg) => arg.includes("/") || arg.includes(".")),
+      canReadOperand,
+    );
+  }
+  if (bin === "git") {
+    const subcommand = args[1];
+    if (!subcommand || !SAFE_GIT_SUBCOMMANDS.has(subcommand)) return false;
+    const rest = args.slice(2);
+    if (
+      rest.some(
+        (arg) =>
+          arg === "--ext-diff" ||
+          arg === "--exec" ||
+          arg.startsWith("--exec=") ||
+          arg === "-o" ||
+          arg.startsWith("--output") ||
+          arg === "--textconv",
+      )
+    )
+      return false;
+    if (
+      (subcommand === "branch" || subcommand === "remote") &&
+      rest.some((arg) =>
+        /^(?:-[dDmMf]|--delete|--move|--copy|--force|add|remove|rm|rename|set-url|prune)$/.test(
+          arg,
+        ),
+      )
+    )
+      return false;
+    return allOperandsReadable(
+      rest.filter((arg) => arg.includes("/") || arg.includes(".")),
+      canReadOperand,
+    );
+  }
+  if (
+    ["cargo", "rustc", "node", "npm", "pnpm"].includes(bin) &&
+    args.length === 2 &&
+    (args[1] === "--version" || args[1] === "-V")
+  )
+    return true;
+  return false;
+}
+
+function shellGrantPattern(args: readonly string[], fallback: string): string {
+  const first = args[0];
+  if (!first) return fallback;
+  const bin = basename(first);
+  if (EXACT_ONLY_COMMANDS.has(bin)) return fallback;
+  const isSimpleToken = (value: string | undefined): value is string =>
+    Boolean(
+      value &&
+        !value.startsWith("-") &&
+        /^[A-Za-z0-9_@./:-]+$/.test(value) &&
+        !value.includes("*"),
+    );
+  if (SUBCOMMAND_RUNNERS.has(bin)) {
+    const sub = args[1];
+    if (!isSimpleToken(sub)) return fallback;
+    if (
+      (bin === "npm" || bin === "pnpm" || bin === "yarn") &&
+      (sub === "run" || sub === "exec" || sub === "dlx") &&
+      isSimpleToken(args[2])
+    )
+      return `${first} ${sub} ${args[2]} *`;
+    return `${first} ${sub} *`;
+  }
+  if (bin === "npx" && isSimpleToken(args[1])) {
+    return `${first} ${args[1]} *`;
+  }
+  if (SAFE_PREFIX_CLIS.has(bin)) return `${first} *`;
+  return fallback;
 }

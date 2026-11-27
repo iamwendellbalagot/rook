@@ -66,7 +66,7 @@ describe("host tool permissions", () => {
     ).toBe(true);
     expect(requests[0]).toMatchObject({
       sandboxed: false,
-      permissionResources: [{ action: "shell", resource: "npm test" }],
+      permissionResources: [{ action: "shell", resource: "npm test *" }],
     });
     expect(
       (await policy.check("write", { path: "src/main.ts" }, "concurrent"))
@@ -77,11 +77,22 @@ describe("host tool permissions", () => {
       (await policy.check("bash", { command: "npm test" }, "again")).allowed,
     ).toBe(true);
     policy.finish("again");
+    expect(
+      (
+        await policy.check(
+          "bash",
+          { command: "npm test -- tests/policy.test.ts" },
+          "scoped-rerun",
+        )
+      ).allowed,
+    ).toBe(true);
+    policy.finish("scoped-rerun");
     expect(requests).toHaveLength(1);
     expect(
       (await policy.check("bash", { command: "npm run build" }, "different"))
         .allowed,
     ).toBe(true);
+    policy.finish("different");
     expect(requests).toHaveLength(2);
   });
 
@@ -159,9 +170,8 @@ describe("host tool permissions", () => {
     ).toBe(true);
   });
 
-  it("does not authorize MCP from prose and blocks MCP in Plan", async () => {
+  it("blocks MCP in Plan mode and grants individual MCP tools in Build mode", async () => {
     const { policy } = await workspace();
-    policy.setMcpUserAuthorization("use MCP, specifically mcp__github__delete");
     policy.setExternalAccessPrompt(async () => "session");
     expect(
       (await policy.check("mcp__github__delete", {}, "plan")).allowed,
@@ -247,5 +257,97 @@ describe("host tool permissions", () => {
         )
       ).allowed,
     ).toBe(false);
+  });
+
+  it("allows session output artifacts for read while protecting unrelated external temp files", async () => {
+    const { policy } = await workspace();
+    const tempDir = await realpath(await mkdtemp(join(tmpdir(), "rook-art-")));
+    roots.push(tempDir);
+    const artifact = join(tempDir, "pi-bash-123.log");
+    const other = join(tempDir, "other.txt");
+    await writeFile(artifact, "line1\n");
+    await writeFile(other, "secret\n");
+    await policy.allowSessionArtifact(artifact);
+    expect(
+      (await policy.check("read", { path: artifact }, "art")).allowed,
+    ).toBe(true);
+    expect((await policy.check("read", { path: other }, "other")).allowed).toBe(
+      false,
+    );
+  });
+
+  it("allows parallel read and inspect calls while keeping mutations serialized", async () => {
+    const { policy } = await workspace();
+    expect(
+      (await policy.check("rook_search", { query: "export" }, "s1")).allowed,
+    ).toBe(true);
+    expect((await policy.check("rook_inspect", {}, "i1")).allowed).toBe(true);
+    policy.setMode("build");
+    expect(
+      (await policy.check("edit", { path: "src/main.ts" }, "e1")).allowed,
+    ).toBe(true);
+    expect(
+      (await policy.check("rook_search", { query: "export" }, "s2")).allowed,
+    ).toBe(true);
+    expect(
+      (await policy.check("edit", { path: "src/main.ts" }, "e2")).allowed,
+    ).toBe(false);
+  });
+
+  it("auto-allows safe read-only workspace shell commands unless denied or reading restricted files, and never widens interpreters", async () => {
+    const { root, policy } = await workspace([
+      {
+        permissions: [
+          { action: "shell", resource: "git log *", effect: "ask" },
+        ],
+      },
+    ]);
+    await writeFile(join(root, ".env"), "SECRET=1\n");
+    policy.setMode("build");
+    expect(
+      (
+        await policy.check(
+          "bash",
+          { command: "git status && rg export src/main.ts 2>&1 | head -n 5" },
+          "ro1",
+        )
+      ).allowed,
+    ).toBe(true);
+    policy.finish("ro1");
+    expect(
+      (await policy.check("bash", { command: "git log -n 5" }, "explicit-ask"))
+        .allowed,
+    ).toBe(false);
+    expect(
+      (await policy.check("bash", { command: "cat .env" }, "sensitive"))
+        .allowed,
+    ).toBe(false);
+    expect(
+      (
+        await policy.check(
+          "bash",
+          { command: "git -c alias.s=!id status" },
+          "git-c",
+        )
+      ).allowed,
+    ).toBe(false);
+    const prompts: any[] = [];
+    policy.setExternalAccessPrompt(async (request) => {
+      prompts.push(request);
+      return "session";
+    });
+    expect(
+      (
+        await policy.check(
+          "bash",
+          { command: "node -e 'console.log(1)'" },
+          "node1",
+        )
+      ).allowed,
+    ).toBe(true);
+    policy.finish("node1");
+    expect(prompts[0]?.permissionResources).toEqual([
+      { action: "shell", resource: "node -e console.log(1)" },
+    ]);
   });
 });

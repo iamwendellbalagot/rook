@@ -8,7 +8,6 @@ import type { PermissionMode } from "./agent-gateway.js";
 
 export interface ExecutionPolicyConfig {
   minimizeToolCalls: boolean;
-  sandboxShell: boolean;
   preferSimpleSolutions: boolean;
   minimizeComments: boolean;
   allowUnrelatedRefactors: boolean;
@@ -19,7 +18,6 @@ export interface ExecutionPolicyConfig {
 
 const DEFAULT_CONFIG: ExecutionPolicyConfig = {
   minimizeToolCalls: true,
-  sandboxShell: false,
   preferSimpleSolutions: true,
   minimizeComments: true,
   allowUnrelatedRefactors: false,
@@ -55,7 +53,6 @@ export async function loadExecutionPolicyConfig(
       "minimize_tool_calls",
       DEFAULT_CONFIG.minimizeToolCalls,
     ),
-    sandboxShell: false,
     preferSimpleSolutions: booleanOption(
       quality,
       "prefer_simple_solutions",
@@ -94,13 +91,11 @@ export async function loadExecutionPolicyConfig(
 
 const QUALITY_GUIDANCE = (config: ExecutionPolicyConfig) => `
 Rook engineering policy:
-- Build-mode shell commands run on the host with the user's filesystem, process, and network authority. Rook permissions and higher-authority policies decide whether tools may run; they are not OS isolation. Never claim that shell commands are sandboxed.
-- First understand the requested outcome, relevant repository memory, conventions, and affected files. Inspect only what is needed and preserve pre-existing user changes.
-- For bugs, reproduce the failure with an appropriate existing check before editing when practical. Then diagnose, implement, inspect the diff, and verify. Follow existing architecture and naming; ${config.preferSimpleSolutions ? "prefer the smallest clear solution" : "choose a clear maintainable solution"}, avoid ${config.allowUnrelatedRefactors ? "unnecessary" : "unrelated"} refactors, speculative abstractions, ${config.minimizeComments ? "redundant comments" : "unhelpful comments"}, and dependencies.
-- Keep small tasks small: read the relevant code, edit, inspect the diff, run an appropriate focused check, and finish. Do not create a checklist or explore the whole repository for a straightforward edit. Batch repository-required handoff and commit work at completion.
-- After implementation, inspect the actual diff and ${config.testingStrategy === "change-impact" ? "prefer rook_impact to select relevant existing tests" : "select relevant existing tests directly when the affected scope is clear; use rook_impact for shared code, broad changes, or uncertain dependencies"}. Impact analysis is optional, not a prerequisite for verification. Expand coverage when shared contracts or broad dependents justify it${config.escalateOnUncertainty ? " or impact is uncertain" : ""}. Run selected checks through the approved bash tool; ${config.runFullSuiteByDefault ? "the full suite may be used when relevant" : "do not default to the full suite"}.
-- ${config.minimizeToolCalls ? "Reuse unchanged reads and checks where practical, but rerun verification when requested or freshness is uncertain; other processes and the user can change files." : "Reuse completed reads and checks where practical."} A previous pass is not proof that the final workspace is verified. Report checks actually run, failures, and missing verification honestly.
-- Subjective quality goals are guidance, not mechanically guaranteed.
+- Build-mode shell commands run on the host with the user's filesystem, process, and network authority; never claim shell commands are sandboxed.
+- Understand the requested outcome, conventions, and affected files first; preserve pre-existing user changes and avoid unrequested checklists or repo-wide exploration for small edits.
+- For bugs, reproduce the failure with an existing check when practical before editing. Follow existing patterns; ${config.preferSimpleSolutions ? "prefer the smallest clear solution" : "choose a clear maintainable solution"}, avoid ${config.allowUnrelatedRefactors ? "unnecessary" : "unrelated"} refactors, speculative abstractions, ${config.minimizeComments ? "redundant comments" : "unhelpful comments"}, and extra dependencies.
+- After editing, inspect the diff and ${config.testingStrategy === "change-impact" ? "prefer rook_impact to select focused tests" : "run relevant focused tests directly; use rook_impact for shared code or uncertain dependencies"}. Impact analysis is optional. Expand coverage when shared contracts or broad dependents justify it${config.escalateOnUncertainty ? " or impact is uncertain" : ""}; ${config.runFullSuiteByDefault ? "the full suite may be used when relevant." : "do not default to the full suite."}
+- ${config.minimizeToolCalls ? "Reuse unchanged reads/checks where practical, but rerun verification after final edits or external changes." : "Reuse completed reads and checks where practical."} Report checks actually run, failures, and missing verification honestly.
 `;
 
 function modeGuidance(mode: PermissionMode): string {

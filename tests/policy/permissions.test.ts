@@ -68,14 +68,27 @@ it("rejects malformed configuration instead of silently dropping a denial", () =
     ]),
   ).toThrow();
 });
-it("scans quoted commands, compound syntax, external operands, and rejects dynamic evaluation", () => {
+it("scans quoted commands, compound syntax, stream redirects, external operands, and rejects dynamic evaluation", () => {
   expect(scanShell("git status && git 'push' origin")).toMatchObject({
     commands: ["git status", "git push origin"],
+    argv: [
+      ["git", "status"],
+      ["git", "push", "origin"],
+    ],
+    complete: true,
+  });
+  expect(scanShell("cargo test 2>&1 | tail -n 20 >/dev/null")).toMatchObject({
+    commands: ["cargo test", "tail -n 20"],
+    complete: true,
+  });
+  expect(scanShell("ls src/*.ts")).toMatchObject({
+    commands: ["ls src/*.ts"],
     complete: true,
   });
   expect(scanShell("cat '/outside/a b' | head").paths).toEqual([
     "/outside/a b",
   ]);
+  expect(scanShell("cat sub/../../secret").paths).toEqual(["sub/../../secret"]);
   for (const command of [
     "echo $(id)",
     "eval 'rm a'",
@@ -83,6 +96,23 @@ it("scans quoted commands, compound syntax, external operands, and rejects dynam
     "cd ../other && npm test",
     "if true; then rm a; fi",
     "echo 'unterminated",
+    "ls*",
+    "echo hi >/dev/nullfile",
   ])
     expect(scanShell(command).complete).toBe(false);
+});
+
+it("applies wildcard pattern approvals while honoring explicit deny rules", async () => {
+  const rules = Permissions.configured("/workspace", [
+    {
+      permissions: [
+        { action: "shell", resource: "npm test --unsafe", effect: "deny" },
+      ],
+    },
+  ]);
+  await rules.grant([{ action: "shell", resource: "npm test *" }], false);
+  expect(rules.evaluate("shell", "npm test")).toBe("allow");
+  expect(rules.evaluate("shell", "npm test -- tests/a.test.ts")).toBe("allow");
+  expect(rules.evaluate("shell", "npm run build")).toBe("ask");
+  expect(rules.evaluate("shell", "npm test --unsafe")).toBe("deny");
 });

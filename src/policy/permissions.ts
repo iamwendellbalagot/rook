@@ -157,7 +157,7 @@ export class Permissions {
     if (
       effect !== "deny" &&
       [...this.approvals, ...this.session].some(
-        (rule) => rule.action === action && rule.resource === resource,
+        (rule) => rule.action === action && matches(rule.resource, resource),
       )
     )
       effect = "allow";
@@ -173,6 +173,21 @@ export class Permissions {
       }
     }
     return denied ? "deny" : effect;
+  }
+
+  hasExplicitLayerRule(
+    action: string,
+    resource: string,
+    effect: Effect,
+  ): boolean {
+    let matched: Effect | undefined;
+    for (const layer of this.layers) {
+      for (const rule of layer.permissions ?? []) {
+        if (matches(rule.action, action) && matches(rule.resource, resource))
+          matched = rule.effect;
+      }
+    }
+    return matched === effect;
   }
 
   hasShellDenials(): boolean {

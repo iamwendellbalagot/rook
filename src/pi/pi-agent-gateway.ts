@@ -228,7 +228,9 @@ export async function createPiAgentGateway(
   const executionConfig = await loadExecutionPolicyConfig(cwd);
   const subagentProfiles = await loadSubagentProfiles(cwd);
   const taskState = new TaskState();
-  const jobs = new BackgroundJobs(cwd, taskState);
+  const jobs = new BackgroundJobs(cwd, taskState, (artifact) =>
+    policy.allowSessionArtifact(artifact),
+  );
   const childControllers = new Set<AbortController>();
   const childTasks = new Set<Promise<string>>();
   const delegate = async (
@@ -503,6 +505,7 @@ export async function createPiAgentGateway(
                 plythIntegratedMode === "off" &&
                 plythMode !== "off",
               sandbox: false,
+              onArtifact: (artifact) => policy.allowSessionArtifact(artifact),
             }),
             createPlanInspectionTool(sessionCwd),
             createWorkspaceSearchTool(sessionCwd, (path) =>
@@ -513,7 +516,6 @@ export async function createPiAgentGateway(
               sessionCwd,
               () =>
                 policy.getMode() === "build" &&
-                executionConfig.sandboxShell &&
                 !options.isolatedEvaluation &&
                 !options.reviewBudget,
             ),
@@ -752,7 +754,6 @@ export async function createPiAgentGateway(
           ? new TaskReceipt(cwd)
           : undefined;
       if (receipt) activeReceipt = receipt;
-      policy.setMcpUserAuthorization(prompt);
       if (disposition === "normal") activePrompts++;
       try {
         if (disposition === "normal") {
@@ -786,7 +787,6 @@ export async function createPiAgentGateway(
         if (disposition === "normal") emit({ type: "error", message });
         throw new Error(message);
       } finally {
-        policy.clearMcpUserAuthorization();
         if (disposition === "normal") activePrompts--;
         if (receipt) {
           activeReceipt = undefined;

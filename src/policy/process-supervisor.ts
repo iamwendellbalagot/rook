@@ -24,6 +24,7 @@ export async function runHostCommand(
     artifactDirectory?: string;
     presentationLimit?: number;
     artifactLimit?: number;
+    onArtifact?: (artifact: string) => void | Promise<void>;
   },
 ): Promise<ProcessResult> {
   const directory = options.artifactDirectory ?? join(rookHome(), "output");
@@ -31,6 +32,7 @@ export async function runHostCommand(
   const artifact = join(directory, `${randomUUID()}.log`);
   const log = await open(artifact, "wx", 0o600);
   try {
+    await options.onArtifact?.(artifact);
     if (options.signal?.aborted)
       return {
         exitCode: 130,

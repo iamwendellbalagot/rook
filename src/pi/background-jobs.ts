@@ -5,6 +5,11 @@ import {
   runHostCommand,
   type ProcessResult,
 } from "../policy/process-supervisor.js";
+import {
+  DEFAULT_SHELL_TIMEOUT,
+  MAX_SHELL_COMMAND_LENGTH,
+  MAX_SHELL_TIMEOUT,
+} from "../policy/shell-limits.js";
 
 interface Job {
   id: string;
@@ -24,8 +29,9 @@ export class BackgroundJobs {
       started(id: string, tool: string): Promise<void>;
       finished(id: string, failed: boolean): Promise<void>;
     },
+    private readonly onArtifact?: (artifact: string) => void | Promise<void>,
   ) {}
-  start(command: string, timeoutSeconds = 120): string {
+  start(command: string, timeoutSeconds = DEFAULT_SHELL_TIMEOUT): string {
     if ([...this.jobs.values()].filter((job) => !job.settled).length >= 4)
       throw new Error("At most four background jobs may run");
     if (this.jobs.size >= 20) {
@@ -47,6 +53,7 @@ export class BackgroundJobs {
         cwd: this.cwd,
         timeout: timeoutSeconds * 1000,
         signal: job.controller.signal,
+        ...(this.onArtifact ? { onArtifact: this.onArtifact } : {}),
         onData: (data) => {
           job.output = (job.output + data.toString("utf8")).slice(-50 * 1024);
         },
@@ -120,9 +127,11 @@ export function createBackgroundJobTool(jobs: BackgroundJobs) {
           Type.Literal("wait"),
           Type.Literal("cancel"),
         ]),
-        command: Type.Optional(Type.String({ minLength: 1, maxLength: 8192 })),
+        command: Type.Optional(
+          Type.String({ minLength: 1, maxLength: MAX_SHELL_COMMAND_LENGTH }),
+        ),
         timeout: Type.Optional(
-          Type.Number({ exclusiveMinimum: 0, maximum: 300 }),
+          Type.Number({ exclusiveMinimum: 0, maximum: MAX_SHELL_TIMEOUT }),
         ),
         id: Type.Optional(Type.String({ maxLength: 100 })),
       },

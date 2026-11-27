@@ -321,7 +321,6 @@ describe("Rook execution policy", () => {
     expect(defaults).toMatchObject({
       testingStrategy: "focused",
       runFullSuiteByDefault: false,
-      sandboxShell: false,
     });
     await mkdir(join(root, ".rook"));
     await writeFile(
@@ -335,7 +334,6 @@ describe("Rook execution policy", () => {
     const config = await loadExecutionPolicyConfig(root);
     expect(config).toMatchObject({
       minimizeToolCalls: false,
-      sandboxShell: false,
       preferSimpleSolutions: false,
       runFullSuiteByDefault: true,
     });

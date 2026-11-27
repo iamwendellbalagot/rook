@@ -17,6 +17,7 @@ export function createRookBashTool(
   options: {
     sandbox?: boolean;
     predictions?: boolean;
+    onArtifact?: (artifact: string) => void | Promise<void>;
   } = {},
 ) {
   if (options.sandbox === true)
@@ -37,6 +38,7 @@ export function createRookBashTool(
           cwd: directory,
           timeout: timeout * 1000,
           onData: executionOptions.onData,
+          ...(options.onArtifact ? { onArtifact: options.onArtifact } : {}),
           ...(executionOptions.signal
             ? { signal: executionOptions.signal }
             : {}),
@@ -56,7 +58,40 @@ export function createRookBashTool(
   return defineTool({
     name: tool.name,
     label: tool.label,
-    execute: tool.execute,
+    execute: async (id, input, signal, onUpdate, ctx) => {
+      const seenArtifacts = new Set<string>();
+      const wrappedUpdate: typeof onUpdate = onUpdate
+        ? (partial) => {
+            const path = (
+              partial.details as { fullOutputPath?: unknown } | undefined
+            )?.fullOutputPath;
+            if (typeof path === "string" && path && !seenArtifacts.has(path)) {
+              seenArtifacts.add(path);
+              void Promise.resolve(options.onArtifact?.(path)).catch(() => {});
+            }
+            return onUpdate(partial);
+          }
+        : undefined;
+      let finalArtifact: string | undefined;
+      try {
+        const result = await tool.execute(
+          id,
+          input,
+          signal,
+          wrappedUpdate,
+          ctx,
+        );
+        const path = (
+          result.details as { fullOutputPath?: unknown } | undefined
+        )?.fullOutputPath;
+        if (typeof path === "string" && path) finalArtifact = path;
+        return result;
+      } finally {
+        if (finalArtifact && !seenArtifacts.has(finalArtifact)) {
+          await options.onArtifact?.(finalArtifact);
+        }
+      }
+    },
     promptSnippet: "Run approved terminal commands in build mode.",
     description: `${tool.description}${predictionDescription} Rook requires Build mode. Commands are checked against configured tool permissions and higher-authority policies. Host execution has the user's filesystem and network authority, NOT OS isolation. Output streams live and presentation limits do not kill commands. Timeout defaults to ${DEFAULT_SHELL_TIMEOUT}s; maximum ${MAX_SHELL_TIMEOUT}s.`,
     parameters: {

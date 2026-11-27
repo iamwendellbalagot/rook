@@ -1,12 +1,17 @@
 export interface ShellScan {
   commands: string[];
+  argv: string[][];
   paths: string[];
   complete: boolean;
 }
 
+const HARMLESS_REDIRECT =
+  /^(?:[12]?>(?:&[12-]|\/dev\/null)|&>\/dev\/null|0?<\/dev\/null|0?<&\d*-?)(?=$|\s|[;|&])/;
+
 /** Conservative POSIX subset. This is approval routing, NOT process isolation. */
 export function scanShell(command: string): ShellScan {
   const commands: string[] = [];
+  const argv: string[][] = [];
   const paths: string[] = [];
   let words: string[] = [];
   let word = "";
@@ -28,10 +33,14 @@ export function scanShell(command: string): ShellScan {
       words.some((value) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(value))
     )
       complete = false;
+    argv.push([...words]);
     commands.push(words.join(" "));
     for (const value of words.slice(1)) {
       const candidate = value.replace(/^--?[\w-]+=/, "");
-      if (/^(?:\/|~(?:\/|$)|\.\.(?:\/|$))/.test(candidate))
+      if (
+        /^(?:\/|~(?:\/|$))/.test(candidate) ||
+        /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(candidate)
+      )
         paths.push(candidate);
     }
     // cd changes interpretation of all later relative paths; ask for the full command.
@@ -62,6 +71,18 @@ export function scanShell(command: string): ShellScan {
       }
       continue;
     }
+    if (
+      (character === ">" || character === "<" || character === "&") &&
+      (word === "" || /^[012]$/.test(word))
+    ) {
+      const match = HARMLESS_REDIRECT.exec(word + command.slice(index));
+      if (match) {
+        index += match[0].length - word.length - 1;
+        word = "";
+        started = false;
+        continue;
+      }
+    }
     if (character === "'" || character === '"') {
       quote = character;
       started = true;
@@ -77,7 +98,10 @@ export function scanShell(command: string): ShellScan {
         complete = false;
       endCommand();
     } else {
-      if (/[$`<>(){}*?\[\]#]/.test(character)) complete = false;
+      const isOperandWildcard =
+        (character === "*" || character === "?") && words.length > 0;
+      if (!isOperandWildcard && /[$`<>(){}*?\[\]#]/.test(character))
+        complete = false;
       word += character;
       started = true;
     }
@@ -86,6 +110,7 @@ export function scanShell(command: string): ShellScan {
   endCommand();
   return {
     commands,
+    argv,
     paths: [...new Set(paths)],
     complete: complete && commands.length > 0,
   };
