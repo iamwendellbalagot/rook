@@ -23,7 +23,7 @@ export function createWorkspaceSearchTool(
     name: "rook_search",
     label: "Search workspace files (read-only)",
     description:
-      "Git-ignore-aware ripgrep search. Literal by default; optional regex, file glob, and case control. Permission-restricted, sensitive, binary, linked, and oversized files are skipped. Partial results are explicitly reported. Requires ripgrep installed in a standard system location.",
+      "Workspace-only, git-ignore-aware ripgrep search (paths must stay inside the workspace). Literal by default; optional regex, file glob, and case control. Permission-restricted, sensitive, binary, linked, and oversized files are skipped. Partial results are explicitly reported. Requires ripgrep installed in a standard system location.",
     promptSnippet:
       "Search relevant source with literal or regex patterns and file-glob filters.",
     parameters: Type.Object(
