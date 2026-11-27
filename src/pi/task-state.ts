@@ -37,6 +37,7 @@ export class TaskState {
   private state = empty();
   private path: string | undefined;
   private writes = Promise.resolve();
+  private handoff = false;
   constructor(private readonly directory = join(rookHome(), "tasks")) {}
   async bind(workspace: string, session: string): Promise<void> {
     await this.flush();
@@ -45,6 +46,7 @@ export class TaskState {
       `${createHash("sha256").update(`${workspace}\0${session}`).digest("hex")}.json`,
     );
     this.state = empty();
+    this.handoff = false;
     try {
       const text = await readFile(this.path, "utf8");
       if (Buffer.byteLength(text) > 128 * 1024)
@@ -65,6 +67,12 @@ export class TaskState {
       this.state = parsed;
       for (const operation of this.state.operations)
         if (operation.status === "started") operation.status = "interrupted";
+      this.handoff = Boolean(
+        this.state.goal ||
+          this.state.operations.length > 0 ||
+          this.state.remaining.length > 0 ||
+          this.state.blockers.length > 0,
+      );
     } catch (error) {
       if (
         !(
@@ -80,6 +88,15 @@ export class TaskState {
   }
   snapshot(): DurableTaskState {
     return structuredClone(this.state);
+  }
+  needsHandoff(): boolean {
+    return this.handoff;
+  }
+  markCompacted(): void {
+    this.handoff = true;
+  }
+  clearHandoff(): void {
+    this.handoff = false;
   }
   async update(
     values: Partial<
@@ -182,7 +199,14 @@ export function createTaskStateExtension(state: TaskState): InlineExtension {
         if (event.toolName !== "rook_task")
           await state.finished(event.toolCallId, event.isError);
       });
+      pi.on("session_compact", () => {
+        state.markCompacted();
+      });
+      pi.on("agent_settled", (event) => {
+        if (!event.aborted) state.clearHandoff();
+      });
       pi.on("context", (event) => {
+        if (!state.needsHandoff()) return;
         const snapshot = state.snapshot();
         if (!snapshot.goal && !snapshot.operations.length) return;
         return {

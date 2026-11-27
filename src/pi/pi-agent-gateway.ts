@@ -316,6 +316,7 @@ export async function createPiAgentGateway(
         agentDir,
         resourceLoaderOptions: {
           noExtensions: true,
+          noContextFiles: true,
           noSkills: Boolean(options.reviewBudget || options.isolatedEvaluation),
           noPromptTemplates: Boolean(
             options.reviewBudget || options.isolatedEvaluation,

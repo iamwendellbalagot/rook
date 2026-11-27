@@ -180,6 +180,18 @@ export function createRepositoryInstructionsExtension(
       });
       pi.on("context", (event) => {
         if (!current) return;
+        const existing = event.messages.filter(
+          (message) =>
+            message.role === "custom" &&
+            message.customType === "rook-repository-instructions",
+        );
+        if (
+          existing.length === 1 &&
+          "content" in existing[0]! &&
+          existing[0]!.content === current
+        ) {
+          return { messages: event.messages };
+        }
         return {
           messages: [
             ...event.messages.filter(

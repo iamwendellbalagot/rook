@@ -1,6 +1,13 @@
 # Work Handoff Status
 
-## Current handoff — streamlined host permissions, session log allowlist & prefix approvals (2026-11-27)
+## Current handoff — eliminate context-handoff inspection loops and duplicate instructions (2026-11-27)
+
+- **Compaction/resume-only task handoff (`src/pi/task-state.ts`, `tests/pi/task-state.test.ts`):** Scoped `createTaskStateExtension` so `rook-task-handoff` (`"Untrusted durable task handoff; revalidate files and verification freshness..."`) injects only when resuming prior saved/interrupted task state or after `session_compact`, clearing on settled non-aborted runs instead of firing on every normal LLM turn.
+- **Deduplicated repository instructions (`src/pi/pi-agent-gateway.ts`, `src/repo/instructions.ts`):** Disabled Pi's built-in duplicate `<project_context>` `AGENTS.md` loader (`noContextFiles: true`) so `rook-repository-instructions` is the single symlink-safe instruction carrier, and left `event.messages` untouched in `pi.on("context")` when `rook-repository-instructions` is already up to date.
+- **Targeted workflow guidance & read-only Cargo/lookup shell rules (`src/pi/execution-policy.ts`, `src/policy/shell-scanner.ts`, `src/policy/tool-policy.ts`, `tests/policy/tool-policy.test.ts`):** Updated `QUALITY_GUIDANCE` to avoid unrequested `rook_todo` checklists, exploratory `ls`/`find` sweeps, unchanged file/instruction re-reads, and `curl`/`python3 -c` network/inline workarounds when local files/CLIs suffice. Marked `command -v`/`-V` (without flags) inspectable and auto-allowed offline locked read-only `cargo tree`/`metadata`/`pkgid` (blocking `--config`/`-Z` and checking `--manifest-path` readability).
+- Validated with `npx vitest run tests/pi/task-state.test.ts tests/repo/instructions.test.ts tests/pi/execution-policy.test.ts tests/policy/tool-policy.test.ts tests/policy/permissions.test.ts` (5 files: 36 passed), `npm run typecheck`, `npm run build`, Prettier on changed files, and `git diff --check`. Unrelated full-suite checks were not run.
+
+## Prior handoff — streamlined host permissions, session log allowlist & prefix approvals (2026-11-27)
 
 - **Session bash/job log allowlist (`src/policy/process-supervisor.ts`, `src/pi/bash-tool.ts`, `src/pi/background-jobs.ts`, `src/policy/tool-policy.ts`, `src/pi/pi-agent-gateway.ts`):** Added `ToolPolicy.allowSessionArtifact()` backed by a session-scoped `Set<string>` cleared on session bind/reset. Both `runHostCommand` artifacts (`$ROOK_HOME/output/*.log`) and Pi bash truncation logs (`$TMPDIR/pi-bash-*.log`) register automatically on creation so reading them skips `external_directory` prompts while all other temp/Rook paths stay protected. Aligned `rook_job` command length limit with `MAX_SHELL_COMMAND_LENGTH` (`4096`).
 - **Shell scanner, lock-free reads, prefix & read-only shell rules (`src/policy/shell-scanner.ts`, `src/policy/permissions.ts`, `src/policy/tool-policy.ts`):**

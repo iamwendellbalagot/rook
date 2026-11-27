@@ -789,8 +789,60 @@ async function isSafeReadOnlyShellCommand(
       canReadOperand,
     );
   }
+  if (bin === "command") {
+    if (
+      args.length < 3 ||
+      (args[1] !== "-v" && args[1] !== "-V") ||
+      args.slice(2).some((arg) => arg.startsWith("-"))
+    )
+      return false;
+    return allOperandsReadable(
+      args.slice(2).filter((arg) => arg.includes("/") || arg.includes(".")),
+      canReadOperand,
+    );
+  }
+  if (bin === "cargo") {
+    const subcommand = args[1];
+    if (
+      args.length === 2 &&
+      (subcommand === "--version" || subcommand === "-V")
+    )
+      return true;
+    if (
+      subcommand === "tree" ||
+      subcommand === "metadata" ||
+      subcommand === "pkgid"
+    ) {
+      const rest = args.slice(2);
+      if (
+        !rest.includes("--offline") ||
+        !rest.includes("--locked") ||
+        rest.some(
+          (arg) =>
+            arg === "--config" ||
+            arg.startsWith("--config=") ||
+            arg === "-Z" ||
+            arg.startsWith("-Z"),
+        )
+      )
+        return false;
+      const pathsToCheck: string[] = [];
+      for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i]!;
+        if (arg === "--manifest-path" && i + 1 < rest.length) {
+          pathsToCheck.push(rest[++i]!);
+        } else if (arg.startsWith("--manifest-path=")) {
+          pathsToCheck.push(arg.slice("--manifest-path=".length));
+        } else if (!arg.startsWith("-") && arg.includes("/")) {
+          pathsToCheck.push(arg);
+        }
+      }
+      return allOperandsReadable(pathsToCheck, canReadOperand);
+    }
+    return false;
+  }
   if (
-    ["cargo", "rustc", "node", "npm", "pnpm"].includes(bin) &&
+    ["rustc", "node", "npm", "pnpm"].includes(bin) &&
     args.length === 2 &&
     (args[1] === "--version" || args[1] === "-V")
   )

@@ -349,5 +349,37 @@ describe("host tool permissions", () => {
     expect(prompts[0]?.permissionResources).toEqual([
       { action: "shell", resource: "node -e console.log(1)" },
     ]);
+    policy.setExternalAccessPrompt(undefined);
+    expect(
+      (
+        await policy.check(
+          "bash",
+          {
+            command:
+              "command -v cargo && cargo tree --manifest-path src-tauri/Cargo.toml --locked --offline -i glib",
+          },
+          "ro-cargo",
+        )
+      ).allowed,
+    ).toBe(true);
+    policy.finish("ro-cargo");
+    expect(
+      (
+        await policy.check(
+          "bash",
+          { command: "command rm -rf /" },
+          "bad-command",
+        )
+      ).allowed,
+    ).toBe(false);
+    expect(
+      (
+        await policy.check(
+          "bash",
+          { command: "cargo tree -i glib" },
+          "unlocked-cargo",
+        )
+      ).allowed,
+    ).toBe(false);
   });
 });

@@ -26,10 +26,16 @@ export function scanShell(command: string): ShellScan {
   const endCommand = () => {
     endWord();
     if (!words.length) return;
+    const isCommandLookup =
+      words[0] === "command" &&
+      words.length >= 3 &&
+      (words[1] === "-v" || words[1] === "-V") &&
+      !words.slice(2).some((value) => value.startsWith("-"));
     if (
-      /^(?:if|then|else|elif|fi|for|while|until|do|done|case|esac|function|!|time|coproc|eval|exec|source|\.|bash|sh|zsh|env|command|builtin|xargs|find|sudo|su|nohup|setsid|timeout)$/.test(
-        words[0]!,
-      ) ||
+      (!isCommandLookup &&
+        /^(?:if|then|else|elif|fi|for|while|until|do|done|case|esac|function|!|time|coproc|eval|exec|source|\.|bash|sh|zsh|env|command|builtin|xargs|find|sudo|su|nohup|setsid|timeout)$/.test(
+          words[0]!,
+        )) ||
       words.some((value) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(value))
     )
       complete = false;
