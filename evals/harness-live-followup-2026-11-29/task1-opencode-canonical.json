@@ -1,0 +1,90 @@
+{
+  "elapsedMs": 18613,
+  "model": "openai/gpt-6-luna#medium",
+  "steps": 4,
+  "stopReason": "finished",
+  "exit": {
+    "code": 0,
+    "signal": null
+  },
+  "events": [
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "completed",
+      "requestedPath": "src/service.mjs"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "completed",
+      "requestedPath": "src/cache.mjs"
+    },
+    {
+      "type": "tool_use",
+      "tool": "glob",
+      "status": "completed"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 8131,
+        "output": 72,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "patch",
+      "status": "completed"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 520,
+        "output": 221,
+        "reasoning": 171,
+        "cache": {
+          "read": 7936,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "shell",
+      "status": "completed"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 556,
+        "output": 29,
+        "reasoning": 0,
+        "cache": {
+          "read": 8320,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "text"
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "elapsedMs": 6019,
+  "model": "openai/gpt-6-luna#medium",
+  "steps": 2,
+  "stopReason": "tool targeted outside isolated workspace",
+  "exit": {
+    "code": 130,
+    "signal": null
+  },
+  "events": [
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "glob",
+      "status": "completed"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 8133,
+        "output": 28,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "completed",
+      "requestedPath": "src/cache.mjs"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "completed",
+      "requestedPath": "src/service.mjs"
+    },
+    {
+      "type": "tool_use",
+      "tool": "shell",
+      "status": "completed",
+      "requestedWorkdir": "[absolute workdir]",
+      "withinWorkspace": false
+    },
+    {
+      "type": "error",
+      "error": {
+        "type": "unknown",
+        "message": "Transport: ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()"
+      }
+    }
+  ]
+}

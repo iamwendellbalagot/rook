@@ -1,0 +1,124 @@
+{
+  "elapsedMs": 18484,
+  "model": "openai/gpt-6-luna#medium",
+  "steps": 4,
+  "stopReason": "finished",
+  "exit": {
+    "code": 0,
+    "signal": null
+  },
+  "events": [
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "completed",
+      "requestedPath": "notes/local.txt"
+    },
+    {
+      "type": "tool_use",
+      "tool": "glob",
+      "status": "completed",
+      "requestedPath": "."
+    },
+    {
+      "type": "tool_use",
+      "tool": "grep",
+      "status": "completed",
+      "requestedPath": "."
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 5802,
+        "output": 99,
+        "reasoning": 0,
+        "cache": {
+          "read": 2304,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "completed",
+      "requestedPath": "src/api/handler.mjs"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "completed",
+      "requestedPath": "src/policy/retry.mjs"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "completed",
+      "requestedPath": "src/legacy/retry.mjs"
+    },
+    {
+      "type": "tool_use",
+      "tool": "grep",
+      "status": "completed",
+      "requestedPath": "src"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 487,
+        "output": 112,
+        "reasoning": 0,
+        "cache": {
+          "read": 7936,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "completed",
+      "requestedPath": "src/client/request.mjs"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "completed",
+      "requestedPath": "src/policy/defaults.mjs"
+    },
+    {
+      "type": "tool_use",
+      "tool": "grep",
+      "status": "completed",
+      "requestedPath": "src"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 6606,
+        "output": 92,
+        "reasoning": 0,
+        "cache": {
+          "read": 2304,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "text",
+      "text": "`dispatchRequest` follows `src/api/handler.mjs:1-5` → `src/client/request.mjs:1-11` → `src/policy/retry.mjs:1-6`.\n\n- **Maximum:** `src/policy/defaults.mjs:1` sets `MAX_ATTEMPTS = 3`. The loop counts each transport call before checking retry eligibility (`src/client/request.mjs:4-10`), so it allows at most three attempts.\n- **Retry eligibility:** `src/policy/retry.mjs:3-6` retries only `GET` requests, while attempts remain below the maximum, and the caught error’s `code` is `ECONNRESET` or `ETIMEDOUT` (`src/policy/defaults.mjs:2`). Other methods and errors do not qualify.\n- **Legacy module:** `src/legacy/retry.mjs:1-5` does not affect this path. `src/client/request.mjs:1` imports the live policy module instead; legacy’s `MAX_ATTEMPTS = 9` is unused here.\n\nNo files changed; `notes/local.txt` remains untouched."
+    }
+  ]
+}

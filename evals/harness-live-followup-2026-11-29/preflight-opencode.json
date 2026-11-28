@@ -1,0 +1,38 @@
+{
+  "elapsedMs": 4576,
+  "model": "openai/gpt-6-luna#medium",
+  "steps": 2,
+  "stopReason": "finished",
+  "exit": {
+    "code": 0,
+    "signal": null
+  },
+  "events": [
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "shell",
+      "status": "completed"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 8385,
+        "output": 17,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "text"
+    }
+  ]
+}

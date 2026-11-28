@@ -1,0 +1,28 @@
+{
+  "elapsedMs": 2498,
+  "model": "openai/gpt-6-luna#medium",
+  "steps": 1,
+  "stopReason": "pwd ran outside isolated workspace",
+  "exit": {
+    "code": 130,
+    "signal": null
+  },
+  "events": [
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "shell",
+      "status": "completed",
+      "observedCwdMatchesFixture": false
+    },
+    {
+      "type": "error",
+      "error": {
+        "type": "unknown",
+        "message": "Transport: ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()"
+      }
+    }
+  ]
+}

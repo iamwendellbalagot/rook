@@ -1,0 +1,95 @@
+{
+  "elapsedMs": 22180,
+  "model": {
+    "provider": "openai",
+    "id": "gpt-6-luna",
+    "name": "GPT-6 Luna"
+  },
+  "providerRequests": 7,
+  "toolCalls": 9,
+  "usage": {
+    "inputTokens": 3237,
+    "outputTokens": 671,
+    "cacheReadTokens": 23680,
+    "cacheWriteTokens": 0
+  },
+  "approvals": [],
+  "events": [
+    {
+      "type": "tool_started",
+      "name": "rook_search"
+    },
+    {
+      "type": "tool_started",
+      "name": "rook_search"
+    },
+    {
+      "type": "tool_started",
+      "name": "rook_inspect"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_started",
+      "name": "read"
+    },
+    {
+      "type": "tool_started",
+      "name": "read"
+    },
+    {
+      "type": "tool_started",
+      "name": "read"
+    },
+    {
+      "type": "tool_started",
+      "name": "read"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_started",
+      "name": "find"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_started",
+      "name": "read"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "message_complete",
+      "text": "`dispatchRequest` in `src/api/handler.mjs:3-5` builds a request and passes it to `sendWithRetry`. The live path is:\n\n- `src/client/request.mjs:1` imports retry logic from `src/policy/retry.mjs`; lines 3-13 run the transport and consult `shouldRetry` after errors.\n- The effective maximum is **3 total attempts**, defined by `MAX_ATTEMPTS` in `src/policy/defaults.mjs:1`. `src/policy/retry.mjs:3-6` retries only while `attempts < MAX_ATTEMPTS`, so the initial request counts as an attempt.\n- Only **GET** requests qualify, and only when the error’s `code` is **`ECONNRESET` or `ETIMEDOUT`** (`src/policy/retry.mjs:3-7`, `src/policy/defaults.mjs:2`). Other methods or error codes are not retried.\n- `src/legacy/retry.mjs:1` explicitly says `dispatchRequest` does not import it. Its `MAX_ATTEMPTS = 9` and `shouldRetry()` therefore do **not** affect this path.\n\nI did not change files or run tests. The pre-existing edit to `notes/local.txt` was left untouched."
+    }
+  ]
+}

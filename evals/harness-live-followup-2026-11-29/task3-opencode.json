@@ -1,0 +1,80 @@
+{
+  "elapsedMs": 13175,
+  "model": "openai/gpt-6-luna#medium",
+  "steps": 4,
+  "stopReason": "finished",
+  "exit": {
+    "code": 0,
+    "signal": null
+  },
+  "events": [
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "completed",
+      "requestedPath": "src/retry-after.mjs"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 8145,
+        "output": 22,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "patch",
+      "status": "completed"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 214,
+        "output": 207,
+        "reasoning": 0,
+        "cache": {
+          "read": 8064,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "shell",
+      "status": "completed"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 317,
+        "output": 29,
+        "reasoning": 0,
+        "cache": {
+          "read": 8192,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "text",
+      "text": "Updated `src/retry-after.mjs`. Numeric values now accept only non-negative decimal seconds, including fractions; HTTP-date delays clamp to zero when expired.\n\nVerified with `node --test tests/public.test.mjs`: 1 test passed. Only `src/retry-after.mjs` changed."
+    }
+  ]
+}

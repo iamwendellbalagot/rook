@@ -1,0 +1,82 @@
+{
+  "elapsedMs": 26835,
+  "model": {
+    "provider": "openai",
+    "id": "gpt-6-luna",
+    "name": "GPT-6 Luna"
+  },
+  "providerRequests": 8,
+  "toolCalls": 7,
+  "usage": {
+    "inputTokens": 8702,
+    "outputTokens": 704,
+    "cacheReadTokens": 23040,
+    "cacheWriteTokens": 0
+  },
+  "approvals": [
+    {
+      "toolName": "bash",
+      "command": "node --test tests/public.test.mjs",
+      "local": true,
+      "allowed": true
+    }
+  ],
+  "events": [
+    {
+      "type": "tool_started",
+      "name": "read"
+    },
+    {
+      "type": "tool_started",
+      "name": "read"
+    },
+    {
+      "type": "tool_started",
+      "name": "rook_inspect"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_started",
+      "name": "edit"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_started",
+      "name": "edit"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_started",
+      "name": "rook_inspect"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_started",
+      "name": "bash"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    }
+  ]
+}

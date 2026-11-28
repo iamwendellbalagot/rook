@@ -1,5 +1,11 @@
 # Work Handoff Status
 
+## Current handoff — matched GPT Luna harness comparison (2026-11-29)
+
+- Ran three paired Rook/OpenCode tasks in disposable workspaces at medium GPT-6 Luna. Both solved the two-file bug (trusted checks 3/3), traced live retry policy correctly while preserving seeded dirty notes, and failed the same hidden negative-number/date parsing case on a single-file fix (trusted checks 3/4; public checks passed). No parity or broad-quality claim follows.
+- Used 38 observed model starts against 40 additional authorized. Rook's two-file run reached its eight-request cap after a successful approved test, without a final answer. Recommend a deterministic non-model termination summary. Both agents overclaimed coverage of `-1`: `Date.parse("-1")` accepted it as a date.
+- OpenCode isolation preflight found inherited `OPENCODE_SESSION_ID` alone was not the full cause of wrong-workspace operation. Sanitizing `OPENCODE`, setting `PWD` and checking canonical tool paths yielded a valid paired run. The post-hoc event guard is not a sandbox. Preserve all attempts and details in `evals/harness-live-followup-2026-11-29/REPORT.md`. No production code changed; user-owned untracked files untouched.
+
 ## Current handoff — bounded GPT Luna harness probe (2026-11-29)
 
 - Ran one fresh two-file bug task on isolated workspaces. Rook solved both bugs in six GPT-6 Luna requests; independent acceptance passed 3/3 and only allowed files changed. Its own public test required one-time approval, which the noninteractive runner denied. An earlier over-restrictive guard attempt consumed two requests and is retained.

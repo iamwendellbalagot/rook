@@ -1,0 +1,54 @@
+{
+  "elapsedMs": 12976,
+  "model": {
+    "provider": "openai",
+    "id": "gpt-6-luna",
+    "name": "GPT-6 Luna"
+  },
+  "providerRequests": 4,
+  "toolCalls": 3,
+  "usage": {
+    "inputTokens": 4330,
+    "outputTokens": 360,
+    "cacheReadTokens": 10112,
+    "cacheWriteTokens": 0
+  },
+  "approvals": [
+    {
+      "toolName": "bash",
+      "command": "node --test tests/public.test.mjs",
+      "local": true,
+      "allowed": true
+    }
+  ],
+  "events": [
+    {
+      "type": "tool_started",
+      "name": "read"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_started",
+      "name": "edit"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_started",
+      "name": "bash"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "message_complete",
+      "text": "Updated `src/retry-after.mjs`: numeric values now accept only non-negative decimal seconds (including fractions), and expired HTTP-date values return `0`. Blank, malformed, negative, hexadecimal, and exponent values return `null`.\n\nVerified with `node --test tests/public.test.mjs` — 1 test passed."
+    }
+  ]
+}
