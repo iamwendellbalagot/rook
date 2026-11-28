@@ -3,6 +3,7 @@ export interface ShellScan {
   argv: string[][];
   paths: string[];
   complete: boolean;
+  hasGlob: boolean;
 }
 
 const HARMLESS_REDIRECT =
@@ -18,6 +19,7 @@ export function scanShell(command: string): ShellScan {
   let started = false;
   let quote = "";
   let complete = true;
+  let hasGlob = false;
   const endWord = () => {
     if (started) words.push(word);
     word = "";
@@ -106,6 +108,7 @@ export function scanShell(command: string): ShellScan {
     } else {
       const isOperandWildcard =
         (character === "*" || character === "?") && words.length > 0;
+      if (isOperandWildcard) hasGlob = true;
       if (!isOperandWildcard && /[$`<>(){}*?\[\]#]/.test(character))
         complete = false;
       word += character;
@@ -119,5 +122,6 @@ export function scanShell(command: string): ShellScan {
     argv,
     paths: [...new Set(paths)],
     complete: complete && commands.length > 0,
+    hasGlob,
   };
 }

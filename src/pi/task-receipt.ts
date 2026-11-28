@@ -3,6 +3,7 @@ import {
   captureReceiptWorkspace,
   isReceiptPath,
 } from "./plan-inspection-tool.js";
+import { scanShell } from "../policy/shell-scanner.js";
 
 const MAX_ROWS = 12;
 const CHECK_PREFIX =
@@ -55,7 +56,17 @@ export class TaskReceipt {
   }
 
   started(tool: string, id: string, args: unknown) {
-    if (this.checks.get(id)?.status === "blocked") return;
+    let alreadyBlocked = false;
+    for (const [key, check] of this.checks.entries()) {
+      if (
+        (key === id || key.startsWith(`${id}:`)) &&
+        check.status === "blocked"
+      ) {
+        alreadyBlocked = true;
+        break;
+      }
+    }
+    if (alreadyBlocked) return;
     const input =
       args && typeof args === "object" ? (args as Record<string, unknown>) : {};
     if (tool === "edit" || tool === "write") {
@@ -87,11 +98,15 @@ export class TaskReceipt {
         } else this.partial = true;
       }
     }
-    const check = this.checks.get(id);
-    if (check?.status === "started") {
-      check.status = isError ? "failed or incomplete" : "passed";
-      const value = fingerprint(snapshot(this.cwd));
-      if (value !== undefined) check.fingerprint = value;
+    for (const [key, check] of this.checks.entries()) {
+      if (
+        (key === id || key.startsWith(`${id}:`)) &&
+        check.status === "started"
+      ) {
+        check.status = isError ? "failed or incomplete" : "passed";
+        const value = fingerprint(snapshot(this.cwd));
+        if (value !== undefined) check.fingerprint = value;
+      }
     }
   }
 
@@ -186,22 +201,28 @@ export class TaskReceipt {
   ) {
     if (typeof command !== "string") return;
     const trimmed = command.trim();
-    const prefix = CHECK_PREFIX.exec(trimmed)?.[0];
-    // Do not infer a check outcome from compound shell syntax or log raw arguments.
-    if (!prefix || /[^a-zA-Z0-9_./:@%+=,\- \t]/.test(trimmed)) return;
-    if (!this.checks.has(id) && this.checks.size >= MAX_ROWS) {
-      this.checks.delete(this.checks.keys().next().value!);
-      this.partial = true;
+    const scan = scanShell(trimmed);
+    const subcommands =
+      scan.complete && scan.commands.length > 0 ? scan.commands : [trimmed];
+    for (const sub of subcommands) {
+      const subTrimmed = sub.trim();
+      const prefix = CHECK_PREFIX.exec(subTrimmed)?.[0];
+      if (!prefix) continue;
+      if (this.checks.size >= MAX_ROWS) {
+        this.checks.delete(this.checks.keys().next().value!);
+        this.partial = true;
+      }
+      const label = prefix
+        .replace(/test:[\w:-]+$/, "test:<script>")
+        .replace(/\s+/g, " ");
+      const key = `${id}:${label}`;
+      this.checks.set(key, {
+        label: label + (prefix.length < subTrimmed.length ? " …" : ""),
+        status,
+        revision: this.revision,
+        sandboxUnavailable,
+      });
     }
-    const label = prefix
-      .replace(/test:[\w:-]+$/, "test:<script>")
-      .replace(/\s+/g, " ");
-    this.checks.set(id, {
-      label: label + (prefix.length < trimmed.length ? " …" : ""),
-      status,
-      revision: this.revision,
-      sandboxUnavailable,
-    });
   }
 }
 

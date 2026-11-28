@@ -191,6 +191,7 @@ export async function createPiAgentGateway(
     maxProviderRequests?: number;
     pilotRunGuard?: PilotRunGuard;
     isolatedEvaluation?: boolean;
+    autoApprove?: boolean;
     onProviderRequest?: (count: number) => void;
   } = {},
 ): Promise<AgentGateway> {
@@ -222,6 +223,7 @@ export async function createPiAgentGateway(
     plythApi?.parseTraceRecord,
   );
   const policy = new ToolPolicy(cwd);
+  if (options.autoApprove) policy.setAutoApprove(true);
   await policy.initialize();
   const wrappedSessions = new WeakSet<AgentSession>();
   let providerRequests = 0;
@@ -444,6 +446,7 @@ export async function createPiAgentGateway(
             ...(options.memoryCapture
               ? [options.memoryCapture.createExtension()]
               : []),
+            createLoopGuardExtension(),
           ],
         },
       });
@@ -921,6 +924,12 @@ export async function createPiAgentGateway(
           options.allowedTools,
         ),
       );
+    },
+    setAutoApprove(enabled: boolean) {
+      policy.setAutoApprove(enabled);
+    },
+    getAutoApprove() {
+      return policy.isAutoApproveEnabled();
     },
     getPlythStats() {
       if (!plythCounter || !plythBaseline) return emptyPlythStats();
@@ -1579,5 +1588,38 @@ function emptyPlythStats(): SessionPredictionStats {
       unavailable: 0,
       invalidations: 0,
     },
+  };
+}
+
+export function createLoopGuardExtension() {
+  let lastFingerprint: string | undefined;
+  let repeatCount = 0;
+
+  return (pi: ExtensionAPI) => {
+    pi.on("session_start", () => {
+      lastFingerprint = undefined;
+      repeatCount = 0;
+    });
+    pi.on("before_agent_start", (event) => {
+      if (event.messageType === "user") {
+        lastFingerprint = undefined;
+        repeatCount = 0;
+      }
+    });
+    pi.on("tool_call", (event) => {
+      const fp = `${event.toolName}:${JSON.stringify(event.input ?? {})}`;
+      if (fp === lastFingerprint) {
+        repeatCount++;
+        if (repeatCount >= 3) {
+          return {
+            block: true,
+            reason: `Stall detected: identical tool call (${event.toolName}) repeated 3 times without progress. Switch approach, diagnose the failure, or report the obstruction.`,
+          };
+        }
+      } else {
+        lastFingerprint = fp;
+        repeatCount = 1;
+      }
+    });
   };
 }

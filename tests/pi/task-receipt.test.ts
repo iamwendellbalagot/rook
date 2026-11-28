@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { TaskReceipt } from "../../src/pi/task-receipt.js";
+import { createLoopGuardExtension } from "../../src/pi/pi-agent-gateway.js";
 
 it("distinguishes a mixed edit, an unattributed change, and checks before cancellation", async () => {
   const root = await mkdtemp(join(tmpdir(), "rook-receipt-"));
@@ -36,6 +37,14 @@ it("distinguishes a mixed edit, an unattributed change, and checks before cancel
     });
     receipt.finished("test", false);
     expect(receipt.render()).toContain("Passed when run: npm run typecheck");
+
+    // Compound chained shell command records and tracks each recognized sub-check
+    receipt.started("bash", "compound", {
+      command: "npm run lint && npx vitest run tests/foo.test.ts",
+    });
+    receipt.finished("compound", false);
+    expect(receipt.render()).toContain("Passed when run: npm run lint");
+    expect(receipt.render()).toContain("Passed when run: npx vitest");
     await writeFile(file("readme.md"), "external editor change\n");
     expect(receipt.render()).toContain(
       "workspace change (freshness uncertain)",
@@ -67,4 +76,35 @@ it("distinguishes a mixed edit, an unattributed change, and checks before cancel
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it("detects and blocks repetitive duplicate tool calls with loop guard", () => {
+  const guard = createLoopGuardExtension();
+  const listeners: Record<string, ((event: any) => any)[]> = {};
+  const mockPi: any = {
+    on(event: string, handler: any) {
+      (listeners[event] ??= []).push(handler);
+    },
+  };
+  guard(mockPi);
+
+  const triggerTool = (name: string, input: any) => {
+    let result: any;
+    for (const l of listeners["tool_call"] ?? []) {
+      const res = l({ toolName: name, input, toolCallId: "1" });
+      if (res) result = res;
+    }
+    return result;
+  };
+
+  expect(triggerTool("bash", { command: "pnpm test" })).toBeUndefined();
+  expect(triggerTool("bash", { command: "pnpm test" })).toBeUndefined();
+  const third = triggerTool("bash", { command: "pnpm test" });
+  expect(third).toMatchObject({
+    block: true,
+    reason: expect.stringContaining("Stall detected: identical tool call"),
+  });
+
+  // Different command resets counter
+  expect(triggerTool("bash", { command: "ls" })).toBeUndefined();
 });

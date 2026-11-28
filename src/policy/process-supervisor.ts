@@ -23,6 +23,8 @@ export async function runHostCommand(
     onData: (data: Buffer) => void;
     artifactDirectory?: string;
     presentationLimit?: number;
+    headLimit?: number;
+    tailLimit?: number;
     artifactLimit?: number;
     onArtifact?: (artifact: string) => void | Promise<void>;
   },
@@ -48,7 +50,16 @@ export async function runHostCommand(
         stdio: ["ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
       });
-      let presented = 0;
+      const presentationLimit = options.presentationLimit ?? 50 * 1024;
+      const headLimit =
+        options.headLimit ??
+        Math.min(8 * 1024, Math.max(0, Math.floor(presentationLimit / 5)));
+      const tailLimit =
+        options.tailLimit ?? Math.max(0, presentationLimit - headLimit);
+      let headBytes = 0;
+      let totalBytes = 0;
+      const tailBuffer: Buffer[] = [];
+      let tailBufferBytes = 0;
       let retained = 0;
       let cancelled = false;
       let timedOut = false;
@@ -74,6 +85,17 @@ export async function runHostCommand(
         clearTimeout(timeout);
         if (escalation) clearTimeout(escalation);
         options.signal?.removeEventListener("abort", abort);
+
+        // Flush tail presentation buffer
+        if (totalBytes > headBytes + tailBufferBytes) {
+          outputLimited = true;
+          const skipped = totalBytes - headBytes - tailBufferBytes;
+          options.onData(Buffer.from(`\n[... ${skipped} bytes omitted ...]\n`));
+        }
+        for (const chunk of tailBuffer) {
+          options.onData(chunk);
+        }
+
         void writes.then(() => {
           if (failure) reject(failure);
           else
@@ -102,18 +124,39 @@ export async function runHostCommand(
       options.signal?.addEventListener("abort", abort, { once: true });
       if (options.signal?.aborted) abort();
       const data = (chunk: Buffer) => {
-        const visible = chunk.subarray(
-          0,
-          Math.max(0, (options.presentationLimit ?? 50 * 1024) - presented),
-        );
+        totalBytes += chunk.length;
+        if (headBytes < headLimit) {
+          const available = headLimit - headBytes;
+          const headChunk = chunk.subarray(0, available);
+          headBytes += headChunk.length;
+          options.onData(headChunk);
+          const remaining = chunk.subarray(available);
+          if (remaining.length > 0) {
+            tailBuffer.push(remaining);
+            tailBufferBytes += remaining.length;
+          }
+        } else {
+          tailBuffer.push(chunk);
+          tailBufferBytes += chunk.length;
+        }
+
+        while (tailBufferBytes > tailLimit && tailBuffer.length > 0) {
+          const overflow = tailBufferBytes - tailLimit;
+          const first = tailBuffer[0];
+          if (!first) break;
+          if (first.length <= overflow) {
+            tailBuffer.shift();
+            tailBufferBytes -= first.length;
+          } else {
+            tailBuffer[0] = first.subarray(overflow);
+            tailBufferBytes -= overflow;
+          }
+        }
+
         const saved = chunk.subarray(
           0,
           Math.max(0, (options.artifactLimit ?? 2 * 1024 * 1024) - retained),
         );
-        if (visible.length) {
-          presented += visible.length;
-          options.onData(visible);
-        }
         if (saved.length) {
           retained += saved.length;
           writes = writes.then(async () => {
@@ -133,7 +176,6 @@ export async function runHostCommand(
             },
           );
         }
-        outputLimited ||= visible.length < chunk.length;
       };
       child.stdout.on("data", data);
       child.stderr.on("data", data);

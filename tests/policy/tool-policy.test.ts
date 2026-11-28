@@ -434,4 +434,108 @@ describe("host tool permissions", () => {
       ).toBe(false);
     }
   });
+
+  it("flags destructive commands and wildcards as unrememberable and enforces auto-approve safety floor", async () => {
+    const { policy } = await workspace();
+    policy.setMode("build");
+
+    const requests: any[] = [];
+    policy.setExternalAccessPrompt(async (req) => {
+      requests.push(req);
+      return "once";
+    });
+
+    // Glob in shell command requires approval and has rememberAllowed: false
+    const globRes = await policy.check("bash", { command: "cat .env*" }, "glob-test");
+    expect(globRes.allowed).toBe(true);
+    expect(requests[requests.length - 1]).toMatchObject({
+      rememberAllowed: false,
+    });
+    policy.finish("glob-test");
+
+    // Destructive command git restore requires approval and has destructive: true and rememberAllowed: false
+    const restoreRes = await policy.check("bash", { command: "git restore src/main.ts" }, "restore-test");
+    expect(restoreRes.allowed).toBe(true);
+    expect(requests[requests.length - 1]).toMatchObject({
+      destructive: true,
+      rememberAllowed: false,
+    });
+    policy.finish("restore-test");
+
+    // Destructive rm -rf requires approval and has destructive: true
+    const rmRes = await policy.check("bash", { command: "rm -rf src" }, "rm-test");
+    expect(rmRes.allowed).toBe(true);
+    expect(requests[requests.length - 1]).toMatchObject({
+      destructive: true,
+      rememberAllowed: false,
+    });
+    policy.finish("rm-test");
+
+    // Safe npm run script is auto-allowed
+    const runTestRes = await policy.check("bash", { command: "pnpm run test" }, "run-test");
+    expect(runTestRes.allowed).toBe(true);
+    policy.finish("run-test");
+
+    // Custom npm run script requires approval
+    const runCustomRes = await policy.check("bash", { command: "pnpm run deploy" }, "run-custom");
+    expect(runCustomRes.allowed).toBe(true);
+    expect(requests[requests.length - 1].command).toBe("pnpm run deploy");
+    policy.finish("run-custom");
+
+    // Enable auto-approve
+    policy.setAutoApprove(true);
+    expect(policy.isAutoApproveEnabled()).toBe(true);
+    const preCount = requests.length;
+
+    // Safe read-only or build command with prompt needed should be auto-approved without prompting
+    const autoApprovedRes = await policy.check("bash", { command: "pnpm run deploy" }, "auto-approve-run");
+    expect(autoApprovedRes.allowed).toBe(true);
+    expect(autoApprovedRes.autoApproved).toBe(true);
+    expect(requests.length).toBe(preCount); // Handler not called!
+    policy.finish("auto-approve-run");
+
+    // BUT destructive command STILL triggers prompt and is NEVER auto-approved!
+    const autoDestructiveRes = await policy.check("bash", { command: "git reset --hard HEAD" }, "hard-reset");
+    expect(autoDestructiveRes.allowed).toBe(true);
+    expect(requests.length).toBe(preCount + 1); // Prompt was triggered!
+    expect(requests[requests.length - 1]).toMatchObject({
+      destructive: true,
+      rememberAllowed: false,
+    });
+    policy.finish("hard-reset");
+  });
+
+  it("permits concurrent mutations on distinct files while blocking same-file or shell concurrency", async () => {
+    const { policy } = await workspace();
+    policy.setMode("build");
+
+    // Mutation on file A
+    const editA = await policy.check("write", { path: "src/a.ts" }, "edit-a");
+    expect(editA.allowed).toBe(true);
+
+    // Concurrent mutation on distinct file B is permitted!
+    const editB = await policy.check("write", { path: "src/b.ts" }, "edit-b");
+    expect(editB.allowed).toBe(true);
+
+    // Concurrent mutation on file A while edit-a is active is blocked
+    const editA2 = await policy.check("write", { path: "src/a.ts" }, "edit-a2");
+    expect(editA2.allowed).toBe(false);
+    expect(editA2.reason).toContain("concurrent execution is denied");
+
+    // Concurrent shell command while mutations are active is blocked
+    const shellRes = await policy.check("bash", { command: "ls" }, "shell-cmd");
+    expect(shellRes.allowed).toBe(false);
+
+    // Reads on any file are permitted concurrently
+    const readRes = await policy.check("read", { path: "src/a.ts" }, "read-a");
+    expect(readRes.allowed).toBe(true);
+
+    // Finishing edit-a allows subsequent mutation on file A
+    policy.finish("edit-a");
+    const editA3 = await policy.check("write", { path: "src/a.ts" }, "edit-a3");
+    expect(editA3.allowed).toBe(true);
+
+    policy.finish("edit-b");
+    policy.finish("edit-a3");
+  });
 });

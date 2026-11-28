@@ -813,4 +813,69 @@ describe("Rook stdio protocol v1", () => {
       await rm(fakeHome, { recursive: true, force: true });
     }
   });
+
+  it("supports auto-approve toggling, compact, and thinking RPC in build mode", async () => {
+    let autoApproveState = false;
+    let thinkingLevel = "off";
+    const fixture = createFixtureGateway();
+    fixture.gateway.setAutoApprove = vi.fn((val: boolean) => {
+      autoApproveState = val;
+    });
+    fixture.gateway.getAutoApprove = vi.fn(() => autoApproveState);
+    fixture.gateway.getThinkingInfo = vi.fn(() => ({
+      current: thinkingLevel,
+      available: ["off", "low", "medium", "high"],
+    }));
+    fixture.gateway.setThinkingLevel = vi.fn((level: string) => {
+      thinkingLevel = level;
+    });
+    fixture.gateway.compact = vi.fn(async () => ({
+      tokensBefore: 5000,
+      estimatedTokensAfter: 1200,
+    }));
+
+    const h = harness(vi.fn(async () => fixture.gateway), process.cwd(), undefined, "build");
+    h.send(rpc(1, "initialize", { protocolVersion: 1 }));
+    const init = await h.next((m) => m.id === 1);
+    expect(init.result).toMatchObject({
+      capabilities: {
+        mode: "build",
+        autoApprove: false,
+        steering: true,
+        compact: true,
+      },
+    });
+
+    h.send(rpc(2, "session/new", { mode: "build" }));
+    await h.next((m) => m.id === 2);
+
+    // Toggle auto-approve
+    h.send(rpc(3, "permissions/set_auto_approve", { enabled: true }));
+    const autoRes = await h.next((m) => m.id === 3);
+    expect(autoRes.result).toEqual({ autoApprove: true });
+    expect(fixture.gateway.setAutoApprove).toHaveBeenCalledWith(true);
+
+    // Verify permissions/list reflects autoApprove in build mode
+    h.send(rpc(4, "permissions/list"));
+    const listRes = await h.next((m) => m.id === 4);
+    expect(listRes.result).toMatchObject({ autoApprove: true });
+
+    // Thinking RPC
+    h.send(rpc(5, "model/thinking", { level: "high" }));
+    const thinkRes = await h.next((m) => m.id === 5);
+    expect(thinkRes.result).toMatchObject({ current: "high" });
+    expect(fixture.gateway.setThinkingLevel).toHaveBeenCalledWith("high");
+
+    // Compact RPC
+    h.send(rpc(6, "session/compact", { customInstructions: "keep error logs" }));
+    const compactRes = await h.next((m) => m.id === 6);
+    expect(compactRes.result).toMatchObject({
+      tokensBefore: 5000,
+      estimatedTokensAfter: 1200,
+    });
+    expect(fixture.gateway.compact).toHaveBeenCalledWith("keep error logs");
+
+    h.input.close();
+    await h.task;
+  });
 });

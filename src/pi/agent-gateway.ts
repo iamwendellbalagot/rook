@@ -129,11 +129,13 @@ export interface PermissionDecision {
   allowed: boolean;
   reason: string;
   timestamp: Date;
+  autoApproved?: boolean;
 }
 
 export type ExternalAccessRequest = {
   permissionResources?: { action: string; resource: string }[];
   rememberAllowed?: boolean;
+  destructive?: boolean;
 } & (
   | {
       toolName: string;
@@ -247,6 +249,8 @@ export interface AgentGateway {
   newSession(): Promise<void>;
   resumeSession(path: string): Promise<void>;
   setMode(mode: PermissionMode): void;
+  setAutoApprove?(enabled: boolean): void;
+  getAutoApprove?(): boolean;
   getPlythStats(): SessionPredictionStats;
   getPlythMode?(): "off" | "observe" | "feedback" | "prompt" | "integrated";
   setPlythIntegratedMode?(mode: "off" | "integrated"): Promise<string>;

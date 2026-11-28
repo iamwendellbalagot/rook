@@ -30,7 +30,9 @@ it("streams and bounds output without killing verbose commands", async () => {
   );
   expect(result.exitCode).toBe(0);
   expect(result.outputLimited).toBe(true);
-  expect(Buffer.byteLength(output)).toBe(100);
+  expect(output).toContain("verbose-line");
+  expect(output).toContain("FINISHED");
+  expect(output).toMatch(/\[\.\.\. \d+ bytes omitted \.\.\.\]/);
   expect(await readFile(result.artifact, "utf8")).toContain("FINISHED");
 });
 it("cancels and escalates even if the leader closes before a TERM-resistant child", async () => {

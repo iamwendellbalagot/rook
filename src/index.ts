@@ -54,29 +54,35 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   if (args[0] === "--stdio") {
     let cwd: string | undefined;
     let mode: StdioMode | undefined;
+    let autoApprove = false;
     for (let index = 1; index < args.length; index++) {
       const arg = args[index];
       if (arg === "--cwd") {
         if (cwd !== undefined || !args[index + 1])
           throw new Error(
-            "Usage: rook --stdio [--cwd PATH] [--mode ask|build]",
+            "Usage: rook --stdio [--cwd PATH] [--mode ask|build] [--auto-approve]",
           );
         cwd = args[++index];
       } else if (arg === "--mode") {
         const value = args[++index];
         if (mode !== undefined || (value !== "ask" && value !== "build"))
           throw new Error(
-            "Usage: rook --stdio [--cwd PATH] [--mode ask|build]",
+            "Usage: rook --stdio [--cwd PATH] [--mode ask|build] [--auto-approve]",
           );
         mode = value;
+      } else if (arg === "--auto-approve") {
+        autoApprove = true;
       } else {
-        throw new Error("Usage: rook --stdio [--cwd PATH] [--mode ask|build]");
+        throw new Error(
+          "Usage: rook --stdio [--cwd PATH] [--mode ask|build] [--auto-approve]",
+        );
       }
     }
     await runStdioProcess(
       cwd ?? process.cwd(),
       process.env.LAPLACE_ROOK_SESSION_DIR,
       mode ?? "ask",
+      autoApprove,
     );
     return;
   }

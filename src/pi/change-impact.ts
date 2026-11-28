@@ -18,9 +18,10 @@ export function createChangeImpactTool(
     parameters: Type.Object({}, { additionalProperties: false }),
     execute: async () => {
       const files = changedRepoFiles(cwd).filter(isSafeRepoPath);
-      const sourceFiles = files.filter(
-        (path) => path.startsWith("src/") && path.endsWith(".ts"),
-      );
+      const isSource = (path: string) =>
+        /^(?:src|lib|pkg|app)\//.test(path) &&
+        /\.(?:[cm]?[jt]sx?|pyi?|rs|go)$/i.test(path);
+      const sourceFiles = files.filter(isSource);
       const dependents = await findDirectDependents(cwd, sourceFiles);
       const tests = await findRelatedTests(cwd, [...files, ...dependents]);
       const uncertain = sourceFiles.length > 0 && tests.length === 0;
@@ -31,14 +32,33 @@ export function createChangeImpactTool(
             sourceFiles.some(isSharedBoundary) ||
             dependents.length > 8)) ||
         (config.escalateOnUncertainty && uncertain);
-      const commands =
-        tests.length && !broad
-          ? [`npx vitest run ${tests.map(quoteShell).join(" ")}`]
-          : broad
-            ? ["npm test", ...(sourceFiles.length ? ["npm run typecheck"] : [])]
-            : sourceFiles.length
-              ? ["npm run typecheck"]
-              : [];
+      const ecosystem = await detectEcosystem(cwd);
+      let commands: string[];
+      if (ecosystem === "rust") {
+        commands =
+          broad || !tests.length
+            ? ["cargo test", "cargo check"]
+            : [`cargo test ${tests.map(quoteShell).join(" ")}`, "cargo check"];
+      } else if (ecosystem === "go") {
+        commands =
+          broad || !tests.length
+            ? ["go test ./..."]
+            : [`go test ${tests.map(quoteShell).join(" ")}`];
+      } else if (ecosystem === "python") {
+        commands =
+          broad || !tests.length
+            ? ["pytest"]
+            : [`pytest ${tests.map(quoteShell).join(" ")}`];
+      } else {
+        commands =
+          tests.length && !broad
+            ? [`npx vitest run ${tests.map(quoteShell).join(" ")}`]
+            : broad
+              ? ["npm test", ...(sourceFiles.length ? ["npm run typecheck"] : [])]
+              : sourceFiles.length
+                ? ["npm run typecheck"]
+                : [];
+      }
       const lines = [
         `Changed files (${files.length}): ${files.length ? JSON.stringify(files) : "none detected"}`,
         `Direct source dependents (${dependents.length}): ${dependents.length ? dependents.join(", ") : "none detected"}`,
@@ -102,7 +122,9 @@ async function findRelatedTests(
     ),
   );
   for (const testPath of existing.filter((path) =>
-    /\.test\.[cm]?[jt]sx?$/.test(path),
+    /\.(?:test|spec)\.[cm]?[jt]sx?$|test_[^/]+\.py$|[^/]+_test\.py$|tests\/.*\.rs$|.*_test\.go$/i.test(
+      path,
+    ),
   )) {
     const name = basename(testPath);
     if ([...stems].some((stem) => stem && name.startsWith(`${stem}.`)))
@@ -153,4 +175,26 @@ function isSharedBoundary(path: string): boolean {
 
 function quoteShell(path: string): string {
   return `'${path.replaceAll("'", "'\\''")}'`;
+}
+
+async function detectEcosystem(
+  cwd: string,
+): Promise<"node" | "rust" | "go" | "python"> {
+  const fileExists = async (f: string) => {
+    try {
+      await readFile(join(cwd, f));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (await fileExists("Cargo.toml")) return "rust";
+  if (await fileExists("go.mod")) return "go";
+  if (
+    (await fileExists("pyproject.toml")) ||
+    (await fileExists("pytest.ini")) ||
+    (await fileExists("requirements.txt"))
+  )
+    return "python";
+  return "node";
 }

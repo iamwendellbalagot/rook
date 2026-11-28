@@ -82,7 +82,7 @@ export function createCodeIntelligenceTool(
           signal,
         );
       }
-      const project = createLanguageService(root, file);
+      const project = getOrCreateLanguageService(root, file);
       try {
         const limit = input.limit ?? MAX_RESULTS;
         let lines: string[];
@@ -178,7 +178,7 @@ export function createCodeIntelligenceTool(
           },
         };
       } finally {
-        project.service.dispose();
+        // Retain warm language service instance across tool calls for cache locality
       }
     },
   });
@@ -215,7 +215,69 @@ async function resolveSourceFile(
   return file;
 }
 
-function createLanguageService(root: string, requestedFile: string) {
+interface CachedProject {
+  service: ts.LanguageService;
+  fileNames: string[];
+  fileNamesSet: Set<string>;
+  versions: Map<string, number>;
+  snapshots: Map<
+    string,
+    { mtimeMs: number; snapshot?: ts.IScriptSnapshot | undefined }
+  >;
+  configMtimeMs: number;
+}
+
+const cachedProjects = new Map<string, CachedProject>();
+
+export function clearCodeIntelligenceCache(root?: string): void {
+  if (root) {
+    const existing = cachedProjects.get(root);
+    if (existing) {
+      existing.service.dispose();
+      cachedProjects.delete(root);
+    }
+  } else {
+    for (const project of cachedProjects.values()) {
+      project.service.dispose();
+    }
+    cachedProjects.clear();
+  }
+}
+
+function getSafeConfigMtime(root: string): number {
+  try {
+    const configPath = join(root, "tsconfig.json");
+    if (realpathSync(configPath) !== configPath) return -1;
+    const configInfo = lstatSync(configPath);
+    if (
+      !configInfo.isFile() ||
+      configInfo.isSymbolicLink() ||
+      configInfo.size > 256 * 1024
+    )
+      return -1;
+    return configInfo.mtimeMs;
+  } catch {
+    return -1;
+  }
+}
+
+function getOrCreateLanguageService(root: string, requestedFile: string) {
+  const currentConfigMtime = getSafeConfigMtime(root);
+  const existing = cachedProjects.get(root);
+  if (existing && existing.configMtimeMs === currentConfigMtime) {
+    if (!existing.fileNamesSet.has(requestedFile)) {
+      existing.fileNamesSet.add(requestedFile);
+      existing.fileNames.push(requestedFile);
+      existing.versions.set(requestedFile, 1);
+    }
+    return { service: existing.service };
+  }
+
+  if (existing) {
+    existing.service.dispose();
+    cachedProjects.delete(root);
+  }
+
   let options: ts.CompilerOptions = {
     allowJs: true,
     checkJs: true,
@@ -225,53 +287,47 @@ function createLanguageService(root: string, requestedFile: string) {
     moduleResolution: ts.ModuleResolutionKind.Node10,
   };
   let configured = false;
-  try {
-    const configPath = join(root, "tsconfig.json");
-    if (realpathSync(configPath) !== configPath) throw new Error();
-    const configInfo = lstatSync(configPath);
-    if (
-      !configInfo.isFile() ||
-      configInfo.isSymbolicLink() ||
-      configInfo.size > 256 * 1024
-    )
-      throw new Error();
-    const raw = readFileSync(configPath, "utf8");
-    const config = JSON.parse(raw) as { compilerOptions?: unknown };
-    if (config.compilerOptions && typeof config.compilerOptions === "object") {
-      const allowedOptions = Object.fromEntries(
-        Object.entries(
-          config.compilerOptions as Record<string, unknown>,
-        ).filter(([key]) =>
-          [
-            "allowJs",
-            "checkJs",
-            "target",
-            "module",
-            "moduleResolution",
-            "jsx",
-            "baseUrl",
-            "paths",
-            "strict",
-            "skipLibCheck",
-            "types",
-            "typeRoots",
-            "resolveJsonModule",
-          ].includes(key),
-        ),
-      );
-      const converted = ts.convertCompilerOptionsFromJson(allowedOptions, root);
-      if (converted.errors.length === 0) {
-        options = {
-          ...converted.options,
-          noEmit: true,
-          module: ts.ModuleKind.CommonJS,
-          moduleResolution: ts.ModuleResolutionKind.Node10,
-        };
-        configured = true;
+  if (currentConfigMtime !== -1) {
+    try {
+      const configPath = join(root, "tsconfig.json");
+      const raw = readFileSync(configPath, "utf8");
+      const config = JSON.parse(raw) as { compilerOptions?: unknown };
+      if (config.compilerOptions && typeof config.compilerOptions === "object") {
+        const allowedOptions = Object.fromEntries(
+          Object.entries(
+            config.compilerOptions as Record<string, unknown>,
+          ).filter(([key]) =>
+            [
+              "allowJs",
+              "checkJs",
+              "target",
+              "module",
+              "moduleResolution",
+              "jsx",
+              "baseUrl",
+              "paths",
+              "strict",
+              "skipLibCheck",
+              "types",
+              "typeRoots",
+              "resolveJsonModule",
+            ].includes(key),
+          ),
+        );
+        const converted = ts.convertCompilerOptionsFromJson(allowedOptions, root);
+        if (converted.errors.length === 0) {
+          options = {
+            ...converted.options,
+            noEmit: true,
+            module: ts.ModuleKind.CommonJS,
+            moduleResolution: ts.ModuleResolutionKind.Node10,
+          };
+          configured = true;
+        }
       }
+    } catch {
+      // No safe project config is available; use conservative inferred defaults.
     }
-  } catch {
-    // No safe project config is available; use conservative inferred defaults.
   }
   if (!configured) {
     options = {
@@ -285,18 +341,45 @@ function createLanguageService(root: string, requestedFile: string) {
     types: [],
     typeRoots: [join(root, "node_modules", "@types")],
   };
+
   const fileNames = listProjectFiles(root);
-  if (!fileNames.includes(requestedFile)) fileNames.push(requestedFile);
-  const versions = new Map(fileNames.map((file) => [file, "0"]));
+  const fileNamesSet = new Set(fileNames);
+  if (!fileNamesSet.has(requestedFile)) {
+    fileNamesSet.add(requestedFile);
+    fileNames.push(requestedFile);
+  }
+  const versions = new Map<string, number>(fileNames.map((file) => [file, 1]));
+  const snapshots = new Map<
+    string,
+    { mtimeMs: number; snapshot?: ts.IScriptSnapshot | undefined }
+  >();
+
   const host: ts.LanguageServiceHost = {
     getCompilationSettings: () => options,
     getScriptFileNames: () => fileNames,
-    getScriptVersion: (file) => versions.get(file) ?? "0",
+    getScriptVersion: (file) => String(versions.get(file) ?? 1),
     getScriptSnapshot(file) {
-      const content = safeRead(file, root, options);
-      return content === undefined
-        ? undefined
-        : ts.ScriptSnapshot.fromString(content);
+      try {
+        const stats = statSync(file);
+        const prev = snapshots.get(file);
+        if (prev && prev.mtimeMs === stats.mtimeMs) {
+          return prev.snapshot;
+        }
+        const content = safeRead(file, root, options);
+        const snapshot =
+          content === undefined
+            ? undefined
+            : ts.ScriptSnapshot.fromString(content);
+        snapshots.set(file, { mtimeMs: stats.mtimeMs, snapshot });
+        const curVer = versions.get(file) ?? 0;
+        versions.set(file, curVer + 1);
+        return snapshot;
+      } catch {
+        const content = safeRead(file, root, options);
+        return content === undefined
+          ? undefined
+          : ts.ScriptSnapshot.fromString(content);
+      }
     },
     getCurrentDirectory: () => root,
     getDefaultLibFileName: ts.getDefaultLibFilePath,
@@ -311,9 +394,17 @@ function createLanguageService(root: string, requestedFile: string) {
             extensions.some((extension) => file.endsWith(extension))),
       ),
   };
-  return {
+
+  const cached: CachedProject = {
     service: ts.createLanguageService(host, ts.createDocumentRegistry()),
+    fileNames,
+    fileNamesSet,
+    versions,
+    snapshots,
+    configMtimeMs: currentConfigMtime,
   };
+  cachedProjects.set(root, cached);
+  return { service: cached.service };
 }
 
 function listProjectFiles(root: string): string[] {

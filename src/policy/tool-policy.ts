@@ -26,6 +26,7 @@ import { MAX_SHELL_COMMAND_LENGTH, shellTimeout } from "./shell-limits.js";
 import { FileChangeRecovery } from "./file-change-recovery.js";
 import {
   Permissions,
+  matches,
   rookHome,
   systemPermissionPath,
   type PermissionResource,
@@ -44,8 +45,14 @@ const INSPECT_TOOLS = new Set([
 export class ToolPolicy {
   private readonly fileRecovery: FileChangeRecovery;
   private mode: PermissionMode = "plan";
+  private autoApprove = false;
   private readonly decisions: PermissionDecision[] = [];
-  private readonly active = new Set<string>();
+  private activeShellId: string | undefined = undefined;
+  private readonly activeMutations = new Map<string, string>();
+  private readonly activeToolCalls = new Map<
+    string,
+    { type: "shell" | "mutation"; path?: string }
+  >();
   private readonly grants: SessionPermissionGrant[] = [];
   private readonly sessionArtifacts = new Set<string>();
   private generation = 0;
@@ -98,13 +105,28 @@ export class ToolPolicy {
     this.finish(id);
   }
   finish(id: string, _name?: string, _error = false): void {
-    this.active.delete(id);
+    const active = this.activeToolCalls.get(id);
+    if (active) {
+      if (active.type === "shell" && this.activeShellId === id) {
+        this.activeShellId = undefined;
+      } else if (
+        active.type === "mutation" &&
+        active.path &&
+        this.activeMutations.get(active.path) === id
+      ) {
+        this.activeMutations.delete(active.path);
+      }
+      this.activeToolCalls.delete(id);
+    }
+  }
+  get hasActiveWork(): boolean {
+    return this.activeShellId !== undefined || this.activeMutations.size > 0;
   }
   getUndoPreview(): string {
     return this.fileRecovery.preview();
   }
   async undoLastFileChange(): Promise<string> {
-    if (this.mode !== "build" || this.active.size)
+    if (this.mode !== "build" || this.hasActiveWork)
       return "Undo requires idle Build mode.";
     // Recovery performs its own conflict/path validation. It must also respect edit policy.
     return this.fileRecovery
@@ -119,6 +141,13 @@ export class ToolPolicy {
   }
   getMode(): PermissionMode {
     return this.mode;
+  }
+  setAutoApprove(enabled: boolean): void {
+    if (this.autoApprove !== enabled) this.generation++;
+    this.autoApprove = enabled;
+  }
+  isAutoApproveEnabled(): boolean {
+    return this.autoApprove;
   }
   getDecisions(): PermissionDecision[] {
     return this.decisions.map((item) => ({ ...item }));
@@ -179,7 +208,7 @@ export class ToolPolicy {
     try {
       reason = await this.checkOperation(name, input, id);
     } catch (error) {
-      this.active.delete(id);
+      this.finish(id);
       reason = `Permission check failed; access denied: ${error instanceof Error ? error.message : String(error)}`;
     }
     const decision = {
@@ -187,8 +216,9 @@ export class ToolPolicy {
       allowed: reason.startsWith("Allowed "),
       reason,
       timestamp: new Date(),
+      autoApproved: reason.includes("auto-approved"),
     };
-    if (!decision.allowed) this.active.delete(id);
+    if (!decision.allowed) this.finish(id);
     this.decisions.push(decision);
     if (this.decisions.length > 100) this.decisions.shift();
     return { ...decision };
@@ -217,19 +247,6 @@ export class ToolPolicy {
       ].includes(name);
     if (this.mode !== "build" && (mutation || shell || mcp || !knownRead))
       return "Plan mode blocks mutations, shell, MCP, and tools with unknown effects; switch to Build mode.";
-    const reserved = mutation || shell;
-    if (reserved && this.active.size)
-      return "Another file mutation or shell command is active; concurrent execution is denied.";
-    if (name === "powershell")
-      return "PowerShell is not enabled; use the bash tool.";
-    if (
-      INSPECT_TOOLS.has(name) &&
-      name !== "rook_search" &&
-      rules.hasReadRestrictions()
-    )
-      return "Aggregate inspection is disabled by scoped read restrictions; use individually permission-checked reads or rook_search.";
-    if (mcp && !/^mcp__[a-zA-Z0-9_-]+__[a-zA-Z0-9_.-]+$/.test(name))
-      return "Malformed MCP tool name.";
     const rawCommand = shell ? input.command : undefined;
     if (shell) {
       if (
@@ -241,6 +258,10 @@ export class ToolPolicy {
         )
       )
         return "A bounded shell command without control codes is required.";
+      if (this.activeShellId !== undefined)
+        return "Another shell command is active; concurrent execution is denied.";
+      if (this.activeMutations.size > 0)
+        return "Another file mutation or shell command is active; concurrent execution is denied.";
     }
     const rawPath =
       READ_TOOLS.has(name) || mutation
@@ -255,8 +276,36 @@ export class ToolPolicy {
       (!rawPath || rawPath.includes("\0"))
     )
       return "A valid path is required.";
+    let targetCanonical: string | undefined;
+    if (mutation) {
+      if (this.activeShellId !== undefined)
+        return "Another file mutation or shell command is active; concurrent execution is denied.";
+      try {
+        targetCanonical = await canonicalPath(expandPath(this.cwd, rawPath!));
+      } catch {
+        targetCanonical = resolve(this.cwd, rawPath!);
+      }
+      if (this.activeMutations.has(targetCanonical))
+        return "Another file mutation or shell command is active; concurrent execution is denied.";
+    }
+    if (name === "powershell")
+      return "PowerShell is not enabled; use the bash tool.";
+    if (
+      INSPECT_TOOLS.has(name) &&
+      name !== "rook_search" &&
+      rules.hasReadRestrictions()
+    )
+      return "Aggregate inspection is disabled by scoped read restrictions; use individually permission-checked reads or rook_search.";
+    if (mcp && !/^mcp__[a-zA-Z0-9_-]+__[a-zA-Z0-9_.-]+$/.test(name))
+      return "Malformed MCP tool name.";
 
-    if (reserved) this.active.add(id);
+    if (shell) {
+      this.activeShellId = id;
+      this.activeToolCalls.set(id, { type: "shell" });
+    } else if (mutation && targetCanonical) {
+      this.activeMutations.set(targetCanonical, id);
+      this.activeToolCalls.set(id, { type: "mutation", path: targetCanonical });
+    }
     let allowed = false;
     try {
       const resources: PermissionResource[] = [];
@@ -271,29 +320,37 @@ export class ToolPolicy {
         const fullEffect = rules.evaluate("shell", command);
         if (fullEffect === "deny")
           return "Blocked by configured permission or policy.";
-        for (const [index, entry] of scan.commands.entries()) {
-          const entryEffect = rules.evaluate("shell", entry);
-          if (entryEffect === "deny")
-            return "Blocked by configured permission or policy.";
-          if (fullEffect === "allow" || entryEffect === "allow") continue;
-          if (
-            scan.complete &&
-            (await isSafeWorkspaceShellCommand(
-              scan.argv[index] ?? [],
-              (operand, write) => this.canAccessOperand(rules, operand, write),
-            )) &&
-            !rules.hasExplicitLayerRule("shell", entry, "ask") &&
-            !rules.hasExplicitLayerRule("shell", command, "ask")
-          )
-            continue;
-          resources.push({
-            action: "shell",
-            resource: scan.complete
-              ? shellGrantPattern(scan.argv[index] ?? [entry], entry)
-              : entry,
-          });
+        if (scan.complete && !scan.hasGlob) {
+          for (const [index, entry] of scan.commands.entries()) {
+            const entryEffect = rules.evaluate("shell", entry);
+            if (entryEffect === "deny")
+              return "Blocked by configured permission or policy.";
+            if (fullEffect === "allow" || entryEffect === "allow") continue;
+            if (
+              (await isSafeWorkspaceShellCommand(
+                scan.argv[index] ?? [],
+                (operand, write) => this.canAccessOperand(rules, operand, write),
+              )) &&
+              !rules.hasExplicitLayerRule("shell", entry, "ask") &&
+              !rules.hasExplicitLayerRule("shell", command, "ask")
+            )
+              continue;
+            resources.push({
+              action: "shell",
+              resource: shellGrantPattern(scan.argv[index] ?? [entry], entry),
+            });
+          }
+        } else {
+          for (const entry of scan.commands) {
+            const entryEffect = rules.evaluate("shell", entry);
+            if (entryEffect === "deny")
+              return "Blocked by configured permission or policy.";
+            if (fullEffect === "allow" || entryEffect === "allow") continue;
+            resources.push({ action: "shell", resource: entry });
+          }
         }
-        if (!scan.complete) {
+        const isDestructive = isDestructiveShellCommand(command, scan.argv);
+        if (!scan.complete || scan.hasGlob || isDestructive) {
           remember = false;
           if (!resources.some((item) => item.action === "shell"))
             resources.push({ action: "shell", resource: command });
@@ -316,9 +373,14 @@ export class ToolPolicy {
           command,
           timeoutSeconds,
           sandboxed: false,
-          reason: scan.complete
-            ? "Host execution: command inspection is best effort, not isolation."
-            : "Dynamic or unsupported shell syntax: explicit one-time approval required; nested effects cannot be inferred.",
+          destructive: isDestructive,
+          reason: isDestructive
+            ? "Destructive action: explicit one-time approval required."
+            : scan.complete && !scan.hasGlob
+              ? "Host execution: command inspection is best effort, not isolation."
+              : scan.hasGlob
+                ? "Shell glob wildcards require explicit approval to prevent unintentional path expansion."
+                : "Dynamic or unsupported shell syntax: explicit one-time approval required; nested effects cannot be inferred.",
         };
       } else if (READ_TOOLS.has(name) || mutation) {
         const target = await canonicalPath(
@@ -396,45 +458,71 @@ export class ToolPolicy {
       );
       if (!remember && !pending.length) pending.push(...uniqueResources);
       if (pending.length) {
-        const handler = this.externalAccessPrompt;
-        if (!handler)
-          return "Permission requires user approval; no interactive approval handler is available.";
-        const generation = this.generation;
-        const choice = await handler({
-          ...request,
-          permissionResources: pending,
-          rememberAllowed: remember,
-        });
-        if (
-          generation !== this.generation ||
-          handler !== this.externalAccessPrompt
-        )
-          return "Approval expired after a mode, session, or authorization change.";
-        if (
-          !["once", "session", "always"].includes(choice) ||
-          (!remember && choice !== "once")
-        )
-          return "Permission denied; this operation requires one-time approval.";
-        if (choice === "always" || choice === "session") {
-          await rules.grant(pending, choice === "always");
-          if (choice === "session")
-            this.grants.push({
-              id: randomUUID(),
-              type: shell ? "shell" : "tool",
-              description: pending
-                .map((item) => `${item.action}: ${item.resource}`)
-                .join(", "),
-              identity: JSON.stringify(pending),
-              sourceName: name,
-              workspace: rules.workspace,
-              sandboxed: false,
-            });
+        const isDestructive = request.destructive === true;
+        const isExternalWrite =
+          request.access === "write" &&
+          uniqueResources.some((r) => r.action === "external_directory");
+        const touchesSensitive = uniqueResources.some(
+          (r) =>
+            r.action === "read" &&
+            (matches("*.env*", r.resource) ||
+              matches("*.pem", r.resource) ||
+              matches("*.key", r.resource) ||
+              matches("*.ssh/*", r.resource) ||
+              matches("*.aws/*", r.resource)),
+        );
+        const canAutoApprove =
+          this.mode === "build" &&
+          this.autoApprove &&
+          !isDestructive &&
+          !isExternalWrite &&
+          !touchesSensitive;
+
+        if (!canAutoApprove) {
+          const handler = this.externalAccessPrompt;
+          if (!handler)
+            return "Permission requires user approval; no interactive approval handler is available.";
+          const generation = this.generation;
+          const choice = await handler({
+            ...request,
+            permissionResources: pending,
+            rememberAllowed: remember,
+          });
+          if (
+            generation !== this.generation ||
+            handler !== this.externalAccessPrompt
+          )
+            return "Approval expired after a mode, session, or authorization change.";
+          if (
+            !["once", "session", "always"].includes(choice) ||
+            (!remember && choice !== "once")
+          )
+            return "Permission denied; this operation requires one-time approval.";
+          if (choice === "always" || choice === "session") {
+            await rules.grant(pending, choice === "always");
+            if (choice === "session")
+              this.grants.push({
+                id: randomUUID(),
+                type: shell ? "shell" : "tool",
+                description: pending
+                  .map((item) => `${item.action}: ${item.resource}`)
+                  .join(", "),
+                identity: JSON.stringify(pending),
+                sourceName: name,
+                workspace: rules.workspace,
+                sandboxed: false,
+              });
+          }
         }
       }
       allowed = true;
-      return "Allowed by Rook permissions; shell and integrations run with host authority, not OS isolation.";
+      const autoNote =
+        pending.length > 0 && this.mode === "build" && this.autoApprove
+          ? " (auto-approved)"
+          : "";
+      return `Allowed by Rook permissions${autoNote}; shell and integrations run with host authority, not OS isolation.`;
     } finally {
-      if (!allowed && reserved) this.active.delete(id);
+      if (!allowed) this.finish(id);
     }
   }
 
@@ -639,7 +727,57 @@ const READ_ONLY_GIT_SUBCOMMANDS = new Set([
   "describe",
   "remote",
 ]);
-const WRITE_GIT_SUBCOMMANDS = new Set(["add", "commit", "switch", "restore"]);
+const WRITE_GIT_SUBCOMMANDS = new Set(["add", "commit", "switch"]);
+const SAFE_RUN_SCRIPT =
+  /^(?:test|lint|typecheck|check|format|fmt|build)(?:[:_-][\w-]+)?$/;
+
+function isDestructiveShellCommand(
+  command: string,
+  argvList: string[][],
+): boolean {
+  if (/\b(?:rm\s+-[a-zA-Z]*[rR]|rm\s+--recursive)\b/.test(command)) return true;
+  if (/\b(?:sudo|su|doas|dd\s+|mkfs|chmod\s+-[a-zA-Z]*[rR]|chown\s+-[a-zA-Z]*[rR])\b/.test(command))
+    return true;
+  for (const args of argvList) {
+    if (!args.length) continue;
+    const bin = basename(args[0]!);
+    if (bin === "git") {
+      const sub = args.find((a, i) => i > 0 && !a.startsWith("-"));
+      if (!sub) continue;
+      if (sub === "restore") {
+        if (!args.includes("--staged") || args.includes("--worktree"))
+          return true;
+      }
+      if (sub === "reset" && args.some((a) => a === "--hard" || a === "--merge"))
+        return true;
+      if (sub === "clean" && args.some((a) => /^(?:-[a-zA-Z]*f|--force)/.test(a)))
+        return true;
+      if (
+        sub === "push" &&
+        args.some((a) =>
+          a === "-f" ||
+          a === "--force" ||
+          a.startsWith("--force-with-lease") ||
+          a === "--delete",
+        )
+      )
+        return true;
+      if (
+        sub === "branch" &&
+        args.some((a) => a === "-D" || (a === "--delete" && args.includes("--force")))
+      )
+        return true;
+      if (
+        (sub === "switch" || sub === "checkout") &&
+        args.some((a) => a === "-f" || a === "--force" || a === "--discard-changes")
+      )
+        return true;
+    }
+    if (bin === "rm" && args.some((a) => /^-[a-zA-Z]*[rR]/.test(a) || a === "--recursive"))
+      return true;
+  }
+  return false;
+}
 const SAFE_PACKAGE_SUBCOMMANDS = new Set([
   "test",
   "t",
@@ -869,7 +1007,7 @@ async function isSafeWorkspaceShellCommand(
     const { subcommand, rest } = splitSubcommand(
       args,
       (flag) =>
-        flag === "-c" ||
+        flag.startsWith("-c") ||
         flag.startsWith("--exec") ||
         flag.startsWith("--git-dir") ||
         flag.startsWith("--work-tree") ||
@@ -879,6 +1017,11 @@ async function isSafeWorkspaceShellCommand(
       !subcommand ||
       (!READ_ONLY_GIT_SUBCOMMANDS.has(subcommand) &&
         !WRITE_GIT_SUBCOMMANDS.has(subcommand))
+    )
+      return false;
+    if (
+      subcommand === "switch" &&
+      rest.some((arg) => arg === "-f" || arg === "--force" || arg === "--discard-changes")
     )
       return false;
     if (
@@ -998,6 +1141,15 @@ async function isSafeWorkspaceShellCommand(
       return true;
     const { subcommand: sub, rest } = splitSubcommand(args);
     if (!sub) return false;
+    if (sub === "run") {
+      const scriptName = rest[0];
+      if (!scriptName || !SAFE_RUN_SCRIPT.test(scriptName)) return false;
+      return allOperandsAccessible(
+        pathLikeOperands(rest.slice(1)),
+        canAccessOperand,
+        true,
+      );
+    }
     if (sub === "exec") {
       const targetIndex = rest[0] === "--" ? 1 : 0;
       const target = rest[targetIndex];
