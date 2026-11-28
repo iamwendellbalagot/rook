@@ -1,0 +1,74 @@
+{
+  "elapsedMs": 18403,
+  "model": {
+    "provider": "openai",
+    "id": "gpt-6-luna",
+    "name": "GPT-6 Luna"
+  },
+  "providerRequests": 6,
+  "toolCalls": 7,
+  "usage": {
+    "inputTokens": 4650,
+    "outputTokens": 523,
+    "cacheReadTokens": 17664,
+    "cacheWriteTokens": 0
+  },
+  "events": [
+    {
+      "type": "tool_started",
+      "name": "read"
+    },
+    {
+      "type": "tool_started",
+      "name": "read"
+    },
+    {
+      "type": "tool_started",
+      "name": "rook_inspect"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_started",
+      "name": "edit"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_started",
+      "name": "edit"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    },
+    {
+      "type": "tool_started",
+      "name": "rook_inspect"
+    },
+    {
+      "type": "tool_started",
+      "name": "bash"
+    },
+    {
+      "type": "tool_finished",
+      "status": "error"
+    },
+    {
+      "type": "tool_finished",
+      "status": "ok"
+    }
+  ]
+}

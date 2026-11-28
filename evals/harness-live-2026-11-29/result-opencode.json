@@ -1,0 +1,160 @@
+{
+  "elapsedMs": 26924,
+  "model": "openai/gpt-6-luna#medium",
+  "steps": 7,
+  "stopReason": "7 model steps",
+  "exit": {
+    "code": 130,
+    "signal": null
+  },
+  "events": [
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "error",
+      "error": "File not found: src/cache.mjs",
+      "requestedPath": "src/cache.mjs"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "error",
+      "error": "File not found: src/service.mjs",
+      "requestedPath": "src/service.mjs"
+    },
+    {
+      "type": "tool_use",
+      "tool": "shell",
+      "status": "completed",
+      "requestedWorkdir": "[caller repository, not fixture]"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 8466,
+        "output": 92,
+        "reasoning": 45,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "glob",
+      "status": "completed"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 399,
+        "output": 23,
+        "reasoning": 10,
+        "cache": {
+          "read": 8320,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "completed",
+      "requestedPath": "."
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 8868,
+        "output": 19,
+        "reasoning": 11,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "glob",
+      "status": "completed"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 304,
+        "output": 22,
+        "reasoning": 0,
+        "cache": {
+          "read": 8704,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "read",
+      "status": "error",
+      "error": "File not found: tests/public.test.mjs",
+      "requestedPath": "tests/public.test.mjs"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 274,
+        "output": 23,
+        "reasoning": 24,
+        "cache": {
+          "read": 8832,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "tool_use",
+      "tool": "glob",
+      "status": "completed"
+    },
+    {
+      "type": "step_finish",
+      "tokens": {
+        "input": 227,
+        "output": 25,
+        "reasoning": 18,
+        "cache": {
+          "read": 8960,
+          "write": 0
+        }
+      }
+    },
+    {
+      "type": "step_start"
+    },
+    {
+      "type": "error",
+      "error": {
+        "type": "unknown",
+        "message": "Transport: ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()"
+      }
+    }
+  ]
+}

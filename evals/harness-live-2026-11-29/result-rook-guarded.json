@@ -1,0 +1,36 @@
+{
+  "elapsedMs": 5606,
+  "model": {
+    "provider": "openai",
+    "id": "gpt-6-luna",
+    "name": "GPT-6 Luna"
+  },
+  "providerRequests": 2,
+  "toolCalls": 0,
+  "guardViolations": [
+    {
+      "kind": "tool_not_allowed",
+      "toolName": "bash:rg --files -g 'cache.mjs' -g 'service.mjs' -g '!node_modules'"
+    }
+  ],
+  "usage": {
+    "inputTokens": 1925,
+    "outputTokens": 107,
+    "cacheReadTokens": 1664,
+    "cacheWriteTokens": 0
+  },
+  "events": [
+    {
+      "type": "tool_started",
+      "name": "bash"
+    },
+    {
+      "type": "tool_finished",
+      "status": "error"
+    },
+    {
+      "type": "message_complete",
+      "text": "I couldn’t inspect or modify the files: the terminal tool blocked the initial file search under its frozen tool/write-path limit. I therefore couldn’t run `node --test tests/public.test.mjs` or verify the fix."
+    }
+  ]
+}

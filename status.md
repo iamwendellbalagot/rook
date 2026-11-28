@@ -1,5 +1,12 @@
 # Work Handoff Status
 
+## Current handoff — bounded GPT Luna harness probe (2026-11-29)
+
+- Ran one fresh two-file bug task on isolated workspaces. Rook solved both bugs in six GPT-6 Luna requests; independent acceptance passed 3/3 and only allowed files changed. Its own public test required one-time approval, which the noninteractive runner denied. An earlier over-restrictive guard attempt consumed two requests and is retained.
+- OpenCode used the caller repository instead of its fixture despite `cwd` and `--standalone`; its seven-step run is invalid for comparison. Total observed model starts: 15 against a 16-request ceiling. No valid parity claim or broad coding-quality result.
+- Retained fixtures, scripts, sanitized results, patch, and full findings in `evals/harness-live-2026-11-29/REPORT.md`. OpenCode runner now removes inherited `OPENCODE_SESSION_ID` and blocks outside-workspace tool paths; this correction has not been live-tested. A fresh provider budget and preflight are required before any repeat.
+- Candidate Rook improvement: deterministic non-model summary when a request cap aborts the agent before its final response. Preserve existing test approval boundaries. No production code changed.
+
 ## Current handoff — scope rook_inspect diff by path, avoid ENOBUFS, and warn against parallel bash calls (2026-11-27)
 
 - **`rook_inspect diff` (`src/pi/plan-inspection-tool.ts`):** Scoped `action: "diff"` by optional safe `input.path`, raised `spawnSync` `maxBuffer` to `2 MiB`, and returned partial `stdout` when `ENOBUFS` triggers before `limitOutput()` truncates at `50 KiB`.
