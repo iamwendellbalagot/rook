@@ -78,6 +78,20 @@ it("distinguishes a mixed edit, an unattributed change, and checks before cancel
   }
 });
 
+it("marks request-ceiling task receipts incomplete", () => {
+  const receipt = new TaskReceipt(process.cwd());
+  receipt.markIncomplete(
+    "provider-request ceiling reached before a final response",
+  );
+
+  expect(receipt.isIncomplete).toBe(true);
+  expect(receipt.outcome).toBe("failed");
+  expect(receipt.render()).toContain("Build-mode run failed · task receipt");
+  expect(receipt.render()).toContain(
+    "Incomplete: provider-request ceiling reached before a final response",
+  );
+});
+
 it("detects and blocks repetitive duplicate tool calls with loop guard", () => {
   const guard = createLoopGuardExtension();
   const listeners: Record<string, ((event: any) => any)[]> = {};

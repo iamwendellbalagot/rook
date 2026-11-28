@@ -566,10 +566,14 @@ export async function createPiAgentGateway(
             : options.maxProviderRequests === undefined ||
               providerRequests < options.maxProviderRequests;
           if (!admitted) {
-            session.agent.abort();
-            const error = new Error(
-              "This run reached its provider-request ceiling.",
+            const message =
+              "Provider-request ceiling reached. Rook stopped before producing a final response; inspect the task receipt and verify any remaining requirements.";
+            activeReceipt?.markIncomplete(
+              "provider-request ceiling reached before a final response",
             );
+            emit({ type: "error", message });
+            session.agent.abort();
+            const error = new Error(message);
             error.name = "AbortError";
             throw error;
           }
@@ -620,18 +624,20 @@ export async function createPiAgentGateway(
     unsubscribe = session.subscribe((event) => {
       if (activeReceipt) {
         if (event.type === "agent_settled" && event.aborted) {
-          activeReceipt.outcome = "cancelled";
+          if (!activeReceipt.isIncomplete) activeReceipt.outcome = "cancelled";
         } else if (
           event.type === "message_end" &&
           event.message.role === "assistant"
         ) {
           const reason = event.message.stopReason;
-          activeReceipt.outcome =
-            reason === "error"
-              ? "failed"
-              : reason === "aborted"
-                ? "cancelled"
-                : "finished";
+          if (!activeReceipt.isIncomplete) {
+            activeReceipt.outcome =
+              reason === "error"
+                ? "failed"
+                : reason === "aborted"
+                  ? "cancelled"
+                  : "finished";
+          }
         }
       }
       for (const mapped of adaptPiEvent(event)) emit(mapped);

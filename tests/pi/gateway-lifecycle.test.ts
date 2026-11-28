@@ -157,18 +157,20 @@ describe("gateway run lifecycle", () => {
         8,
         (violation) => violations.push(violation),
       );
-      await createPiAgentGateway(root, {
+      const gateway = await createPiAgentGateway(root, {
         pilotRunGuard: guard,
         isolatedEvaluation: true,
         maxOutputTokensPerResponse: 1000,
         onProviderRequest,
       });
+      const events: AgentEvent[] = [];
+      gateway.subscribe((event) => events.push(event));
 
       for (let request = 0; request < 8; request++)
         session.agent.streamFunction(session.model, {}, { maxTokens: 2000 });
       expect(() =>
         session.agent.streamFunction(session.model, {}, { maxTokens: 2000 }),
-      ).toThrow("provider-request ceiling");
+      ).toThrow("ceiling reached");
 
       expect(stream).toHaveBeenCalledTimes(8);
       expect(onProviderRequest).toHaveBeenCalledTimes(8);
@@ -178,6 +180,12 @@ describe("gateway run lifecycle", () => {
         { kind: "provider_request_limit", limit: 8 },
       ]);
       expect(session.agent.abort).toHaveBeenCalledTimes(1);
+      expect(events).toContainEqual({
+        type: "error",
+        message: expect.stringContaining(
+          "stopped before producing a final response",
+        ),
+      });
     } finally {
       await rm(root, { recursive: true, force: true });
     }

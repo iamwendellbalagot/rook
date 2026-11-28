@@ -34,6 +34,7 @@ export class TaskReceipt {
   private readonly checks = new Map<string, Check>();
   private revision = 0;
   private partial = false;
+  private notice?: string;
   outcome: "finished" | "failed" | "cancelled" = "finished";
 
   constructor(private readonly cwd: string) {
@@ -110,10 +111,20 @@ export class TaskReceipt {
     }
   }
 
+  markIncomplete(notice: string) {
+    this.outcome = "failed";
+    this.notice = notice;
+  }
+
+  get isIncomplete(): boolean {
+    return this.notice !== undefined;
+  }
+
   render(): string {
     const end = snapshot(this.cwd);
     const before = this.start;
     const lines = [`Build-mode run ${this.outcome} · task receipt`];
+    if (this.notice) lines.push(`  Incomplete: ${this.notice}`);
     const list = (label: string, paths: Iterable<string>) => {
       const items = [...paths];
       const remaining =

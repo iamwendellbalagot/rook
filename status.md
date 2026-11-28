@@ -1,5 +1,11 @@
 # Work Handoff Status
 
+## Current handoff — report capped model runs without another request (2026-11-29)
+
+- When `maxProviderRequests` or `PilotRunGuard` blocks another model request, Rook now emits a deterministic error event stating it stopped before a final response. Active Build-mode task receipts mark the run failed/incomplete and retain that outcome through aborted settlement.
+- Added focused coverage to `tests/pi/gateway-lifecycle.test.ts` and `tests/pi/task-receipt.test.ts`. Validation: 20 focused tests pass, `npm run typecheck`, and targeted Prettier.
+- No production evaluation-claim or OpenCode isolation changes included. Untracked `.rook/`, dashboard image, historical pilot runs, and `tui_references/` remain untouched.
+
 ## Current handoff — matched GPT Luna harness comparison (2026-11-29)
 
 - Ran three paired Rook/OpenCode tasks in disposable workspaces at medium GPT-6 Luna. Both solved the two-file bug (trusted checks 3/3), traced live retry policy correctly while preserving seeded dirty notes, and failed the same hidden negative-number/date parsing case on a single-file fix (trusted checks 3/4; public checks passed). No parity or broad-quality claim follows.
