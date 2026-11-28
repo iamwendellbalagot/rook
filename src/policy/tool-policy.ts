@@ -243,6 +243,7 @@ export class ToolPolicy {
         "tool_search",
         "rook_todo",
         "rook_task",
+        "rook_history",
         "rook_agent",
       ].includes(name);
     if (this.mode !== "build" && (mutation || shell || mcp || !knownRead))

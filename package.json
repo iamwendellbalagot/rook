@@ -29,7 +29,7 @@
     "lint": "prettier --check .",
     "format": "prettier --write .",
     "test": "vitest run",
-    "test:harness": "vitest run tests/policy tests/repo/instructions.test.ts tests/pi/execution-policy.test.ts tests/pi/task-receipt.test.ts tests/pi/task-state.test.ts tests/pi/background-jobs.test.ts tests/pi/workspace-search-tool.test.ts tests/pi/gateway-lifecycle.test.ts tests/protocol tests/integration/pi-sdk.test.ts",
+    "test:harness": "vitest run tests/policy tests/repo/instructions.test.ts tests/pi/execution-policy.test.ts tests/pi/task-receipt.test.ts tests/pi/task-state.test.ts tests/pi/session-history-tool.test.ts tests/pi/background-jobs.test.ts tests/pi/workspace-search-tool.test.ts tests/pi/gateway-lifecycle.test.ts tests/protocol tests/integration/pi-sdk.test.ts",
     "test:integration": "vitest run tests/integration",
     "test:pty": "vitest run tests/pty",
     "benchmark:memory": "tsx scripts/memory-benchmark.ts",

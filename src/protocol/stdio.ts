@@ -41,6 +41,7 @@ const READ_ONLY_TOOLS = [
   "rook_map",
   "rook_code",
   "rook_todo",
+  "rook_history",
 ];
 
 type JsonObject = Record<string, unknown>;

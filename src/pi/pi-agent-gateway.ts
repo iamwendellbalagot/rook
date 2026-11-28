@@ -15,6 +15,7 @@ import {
   TaskState,
   createTaskStateTool,
   createTaskStateExtension,
+  TASK_STATE_SESSION_ENTRY,
 } from "./task-state.js";
 import { BackgroundJobs, createBackgroundJobTool } from "./background-jobs.js";
 import type {
@@ -69,6 +70,7 @@ import {
 } from "./plan-inspection-tool.js";
 import { createWorkspaceSearchTool } from "./workspace-search-tool.js";
 import { createWorkspaceMapTool } from "./workspace-map-tool.js";
+import { createSessionHistoryTool } from "./session-history-tool.js";
 import { createCodeIntelligenceTool } from "./code-intelligence-tool.js";
 import {
   createToolPolicyExtension,
@@ -126,6 +128,7 @@ const PLAN_TOOLS = [
   "rook_map",
   "rook_code",
   "rook_task",
+  "rook_history",
   "rook_agent",
   TASK_CHECKLIST_TOOL_NAME,
 ];
@@ -137,6 +140,7 @@ export const BUILD_TOOLS = [
   "rook_code",
   "rook_impact",
   "rook_task",
+  "rook_history",
   "rook_job",
   "rook_agent",
   TASK_CHECKLIST_TOOL_NAME,
@@ -473,12 +477,14 @@ export async function createPiAgentGateway(
                 "codemode",
                 "tool_search",
                 "rook_task",
+                "rook_history",
                 "rook_job",
                 "rook_agent",
               ],
           customTools: [
             taskChecklistTool,
             createTaskStateTool(taskState),
+            createSessionHistoryTool(() => runtime.session.sessionManager),
             createBackgroundJobTool(jobs),
             defineTool({
               name: "rook_agent",
@@ -551,7 +557,17 @@ export async function createPiAgentGateway(
       !options.reviewBudget &&
       typeof session.sessionId === "string"
     )
-      await taskState.bind(cwd, session.sessionId);
+      await taskState.bind(
+        cwd,
+        session.sessionId,
+        session.sessionManager.getBranch(),
+        (state) => {
+          session.sessionManager.appendCustomEntry(TASK_STATE_SESSION_ENTRY, {
+            sessionId: session.sessionId,
+            state,
+          });
+        },
+      );
     if (
       options.reviewBudget ||
       options.maxOutputTokensPerResponse !== undefined ||

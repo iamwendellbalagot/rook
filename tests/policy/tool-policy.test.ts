@@ -33,6 +33,17 @@ afterEach(async () => {
 });
 
 describe("host tool permissions", () => {
+  it("allows bounded session history lookup in Plan mode", async () => {
+    const { policy } = await workspace();
+    expect(
+      await policy.check(
+        "rook_history",
+        { query: "prior decision" },
+        "history",
+      ),
+    ).toMatchObject({ allowed: true });
+  });
+
   it("rejects invalid approval responses and reserves execution across async path checks", async () => {
     const { policy } = await workspace();
     policy.setMode("build");

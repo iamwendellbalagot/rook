@@ -47,6 +47,7 @@ const DEFAULTS: PermissionRule[] = [
     "codemode",
     "rook_todo",
     "rook_task",
+    "rook_history",
     "rook_job",
   ].map((action) => ({ action, resource: "*", effect: "allow" as const })),
   { action: "read", resource: "*.env*", effect: "ask" },

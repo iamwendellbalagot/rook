@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -41,6 +42,156 @@ it("restores structured handoffs and marks unfinished tools interrupted, without
   await expect(
     resumed.update({ remaining: ["x".repeat(1001)] }),
   ).rejects.toThrow("limit");
+});
+
+it("keeps original goal and exact later prompts until explicit completion", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-task-prompts-"));
+  roots.push(root);
+  const state = new TaskState(root);
+  await state.bind("/workspace", "session-prompts");
+  await state.recordUserPrompt("Implement feature with constraint A");
+  await state.recordUserPrompt("Continue, and preserve compatibility with B");
+  expect(state.snapshot()).toMatchObject({
+    goal: "Implement feature with constraint A",
+    status: "active",
+    userUpdates: [{ text: "Continue, and preserve compatibility with B" }],
+  });
+  await state.update({ status: "completed" });
+  await state.recordUserPrompt("Start unrelated task C");
+  expect(state.snapshot()).toMatchObject({
+    goal: "Start unrelated task C",
+    status: "active",
+    userUpdates: [],
+  });
+});
+
+it("marks truncated original prompts in durable handoffs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-task-truncated-"));
+  roots.push(root);
+  const state = new TaskState(root);
+  await state.bind("/workspace", "session-truncated");
+  await state.recordUserPrompt("x".repeat(8001));
+  expect(state.snapshot()).toMatchObject({
+    goal: "x".repeat(8000),
+    goalTruncated: true,
+  });
+});
+
+it("recovers write queue after one failed persistence attempt", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-task-writes-"));
+  roots.push(root);
+  const directory = join(root, "tasks");
+  await mkdir(directory);
+  const state = new TaskState(directory);
+  await state.bind("/workspace", "session-writes");
+  await rm(directory, { recursive: true });
+  await writeFile(directory, "not a directory");
+  await expect(state.update({ goal: "First write fails" })).rejects.toThrow();
+  await rm(directory);
+  await mkdir(directory);
+  await state.update({ goal: "Second write succeeds" });
+  const resumed = new TaskState(directory);
+  await resumed.bind("/workspace", "session-writes");
+  expect(resumed.snapshot().goal).toBe("Second write succeeds");
+});
+
+it("rejects malformed saved task data instead of trusting it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-task-invalid-"));
+  roots.push(root);
+  const state = new TaskState(root);
+  const filename = `${createHash("sha256").update("/workspace\0invalid").digest("hex")}.json`;
+  await mkdir(root, { recursive: true });
+  await writeFile(
+    join(root, filename),
+    JSON.stringify({
+      version: 2,
+      goal: "bad",
+      status: "active",
+      userUpdates: [],
+      constraints: [null],
+      decisions: [],
+      remaining: [],
+      blockers: [],
+      operations: [],
+    }),
+  );
+  await expect(state.bind("/workspace", "invalid")).rejects.toThrow(
+    "Invalid task state",
+  );
+});
+
+it("migrates legacy task state while preserving unresolved operations", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-task-legacy-"));
+  roots.push(root);
+  const filename = `${createHash("sha256").update("/workspace\0legacy").digest("hex")}.json`;
+  await writeFile(
+    join(root, filename),
+    JSON.stringify({
+      version: 1,
+      goal: "Continue old task",
+      constraints: [],
+      decisions: [],
+      remaining: [],
+      blockers: [],
+      operations: [{ id: "maybe-ran", tool: "bash", status: "started" }],
+    }),
+  );
+  const state = new TaskState(root);
+  await state.bind("/workspace", "legacy");
+  expect(state.snapshot()).toMatchObject({
+    version: 3,
+    revision: expect.any(Number),
+    status: "active",
+    goal: "Continue old task",
+    operations: [{ id: "maybe-ran", status: "interrupted" }],
+  });
+});
+
+it("restores the newest branch checkpoint when sidecar is missing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-task-log-"));
+  roots.push(root);
+  const branch: unknown[] = [];
+  const append = (sessionId: string, state: unknown) =>
+    branch.push({
+      type: "custom",
+      customType: "rook_task_state",
+      data: { sessionId, state },
+    });
+  const state = new TaskState(root);
+  await state.bind("/workspace", "session-log", [], (snapshot) =>
+    append("session-log", snapshot),
+  );
+  await state.recordUserPrompt("Preserve the original task requirement");
+  await state.update({ constraints: ["Keep compatibility"] });
+  const filename = `${createHash("sha256").update("/workspace\0session-log").digest("hex")}.json`;
+  await rm(join(root, filename));
+
+  const restored = new TaskState(root);
+  await restored.bind("/workspace", "session-log", branch, (snapshot) =>
+    append("session-log", snapshot),
+  );
+  expect(restored.snapshot()).toMatchObject({
+    goal: "Preserve the original task requirement",
+    constraints: ["Keep compatibility"],
+  });
+});
+
+it("does not inherit task checkpoints across forked session IDs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-task-fork-"));
+  roots.push(root);
+  const branch: unknown[] = [];
+  const state = new TaskState(root);
+  await state.bind("/workspace", "parent", [], (snapshot) => {
+    branch.push({
+      type: "custom",
+      customType: "rook_task_state",
+      data: { sessionId: "parent", state: snapshot },
+    });
+  });
+  await state.recordUserPrompt("Parent task must not leak into fork");
+  const fork = new TaskState(root);
+  await fork.bind("/workspace", "fork", branch);
+  expect(fork.snapshot().goal).toBe("");
 });
 
 it("injects task handoff only after resume or compaction, not on normal turns", async () => {

@@ -121,6 +121,13 @@ afterEach(() => {
 });
 
 describe("gateway run lifecycle", () => {
+  it("activates bounded session history lookup in Plan mode", async () => {
+    await createPiAgentGateway();
+    expect(session.setActiveToolsByName).toHaveBeenLastCalledWith(
+      expect.arrayContaining(["rook_history"]),
+    );
+  });
+
   it("caps review stream output without changing ordinary gateway configuration", async () => {
     const stream = vi.fn();
     session.agent.streamFunction = stream;

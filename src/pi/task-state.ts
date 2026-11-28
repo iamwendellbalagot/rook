@@ -10,8 +10,12 @@ import { Type } from "typebox";
 import { rookHome } from "../policy/permissions.js";
 
 export interface DurableTaskState {
-  version: 1;
+  version: 3;
+  revision: number;
   goal: string;
+  goalTruncated: boolean;
+  status: "active" | "paused" | "completed";
+  userUpdates: { id: string; text: string; truncated: boolean }[];
   constraints: string[];
   decisions: string[];
   remaining: string[];
@@ -22,9 +26,14 @@ export interface DurableTaskState {
     status: "started" | "succeeded" | "failed" | "interrupted";
   }[];
 }
+export const TASK_STATE_SESSION_ENTRY = "rook_task_state";
 const empty = (): DurableTaskState => ({
-  version: 1,
+  version: 3,
+  revision: 0,
   goal: "",
+  goalTruncated: false,
+  status: "active",
+  userUpdates: [],
   constraints: [],
   decisions: [],
   remaining: [],
@@ -38,52 +47,48 @@ export class TaskState {
   private path: string | undefined;
   private writes = Promise.resolve();
   private handoff = false;
+  private appendSessionState: ((state: DurableTaskState) => void) | undefined;
   constructor(private readonly directory = join(rookHome(), "tasks")) {}
-  async bind(workspace: string, session: string): Promise<void> {
+  async bind(
+    workspace: string,
+    session: string,
+    branchEntries: readonly unknown[] = [],
+    appendSessionState?: (state: DurableTaskState) => void,
+  ): Promise<void> {
     await this.flush();
+    this.appendSessionState = appendSessionState;
     this.path = join(
       this.directory,
       `${createHash("sha256").update(`${workspace}\0${session}`).digest("hex")}.json`,
     );
     this.state = empty();
     this.handoff = false;
+    let sidecarState: DurableTaskState | undefined;
+    let sidecarError: unknown;
     try {
       const text = await readFile(this.path, "utf8");
       if (Buffer.byteLength(text) > 128 * 1024)
         throw new Error("Task state exceeds limit");
-      const parsed = JSON.parse(text) as DurableTaskState;
-      if (
-        parsed.version !== 1 ||
-        typeof parsed.goal !== "string" ||
-        ![
-          parsed.constraints,
-          parsed.decisions,
-          parsed.remaining,
-          parsed.blockers,
-          parsed.operations,
-        ].every(Array.isArray)
-      )
-        throw new Error("Invalid task state");
-      this.state = parsed;
-      for (const operation of this.state.operations)
-        if (operation.status === "started") operation.status = "interrupted";
-      this.handoff = Boolean(
-        this.state.goal ||
-          this.state.operations.length > 0 ||
-          this.state.remaining.length > 0 ||
-          this.state.blockers.length > 0,
-      );
+      sidecarState = parseTaskState(JSON.parse(text));
     } catch (error) {
-      if (
-        !(
-          error &&
-          typeof error === "object" &&
-          "code" in error &&
-          error.code === "ENOENT"
-        )
-      )
-        throw error;
+      if (!isMissing(error)) sidecarError = error;
     }
+    const logState = latestTaskState(branchEntries, session);
+    if (!sidecarState && !logState && sidecarError) throw sidecarError;
+    this.state =
+      logState && (!sidecarState || logState.revision > sidecarState.revision)
+        ? logState
+        : (sidecarState ?? empty());
+    for (const operation of this.state.operations)
+      if (operation.status === "started") operation.status = "interrupted";
+    this.handoff = Boolean(
+      (this.state.status !== "completed" && this.state.goal) ||
+        this.state.operations.some(
+          (operation) => operation.status !== "succeeded",
+        ) ||
+        this.state.remaining.length > 0 ||
+        this.state.blockers.length > 0,
+    );
     await this.persist();
   }
   snapshot(): DurableTaskState {
@@ -102,7 +107,12 @@ export class TaskState {
     values: Partial<
       Pick<
         DurableTaskState,
-        "goal" | "constraints" | "decisions" | "remaining" | "blockers"
+        | "goal"
+        | "status"
+        | "constraints"
+        | "decisions"
+        | "remaining"
+        | "blockers"
       >
     >,
   ): Promise<void> {
@@ -111,6 +121,13 @@ export class TaskState {
       (typeof values.goal !== "string" || values.goal.length > 8000)
     )
       throw new Error("Goal exceeds limit");
+    if (
+      values.status !== undefined &&
+      values.status !== "active" &&
+      values.status !== "paused" &&
+      values.status !== "completed"
+    )
+      throw new Error("Invalid task status");
     for (const key of [
       "constraints",
       "decisions",
@@ -119,18 +136,68 @@ export class TaskState {
     ] as const)
       if (
         values[key] &&
-        (values[key]!.length > 20 ||
+        (values[key]!.length > 10 ||
           values[key]!.some(
             (item) => typeof item !== "string" || item.length > 1000,
           ))
       )
         throw new Error("Task state list exceeds limit");
     Object.assign(this.state, values);
+    if (values.status !== undefined)
+      this.handoff =
+        values.status !== "completed" ||
+        this.state.remaining.length > 0 ||
+        this.state.blockers.length > 0 ||
+        this.state.operations.some(
+          (operation) => operation.status !== "succeeded",
+        );
+    await this.persist();
+  }
+  async recordUserPrompt(prompt: string): Promise<void> {
+    if (!prompt) return;
+    if (
+      this.state.status === "completed" &&
+      !this.state.remaining.length &&
+      !this.state.blockers.length &&
+      this.state.operations.every(
+        (operation) => operation.status === "succeeded",
+      )
+    ) {
+      const unresolved = this.state.operations.filter(
+        (operation) => operation.status !== "succeeded",
+      );
+      this.state = empty();
+      this.state.operations = unresolved;
+    }
+    if (!this.state.goal) {
+      this.state.goal = prompt.slice(0, 8000);
+      this.state.goalTruncated = prompt.length > 8000;
+    } else {
+      this.state.userUpdates.push({
+        id: randomUUID(),
+        text: prompt.slice(0, 2000),
+        truncated: prompt.length > 2000,
+      });
+      if (this.state.userUpdates.length > 10) this.state.userUpdates.shift();
+    }
+    this.state.status = "active";
     await this.persist();
   }
   async started(id: string, tool: string): Promise<void> {
+    if (id.length > 128 || tool.length > 64)
+      throw new Error("Task operation metadata exceeds limit");
+    if (this.state.operations.length >= 100) {
+      const terminal = this.state.operations.findIndex(
+        (operation) =>
+          operation.status !== "started" && operation.status !== "interrupted",
+      );
+      if (terminal < 0)
+        throw new Error(
+          "Task operation ledger is full of unresolved operations; inspect or resolve them before continuing.",
+        );
+      this.state.operations.splice(terminal, 1);
+    }
     this.state.operations.push({ id, tool, status: "started" });
-    if (this.state.operations.length > 50) this.state.operations.shift();
     await this.persist();
   }
   async finished(id: string, failed: boolean): Promise<void> {
@@ -144,27 +211,78 @@ export class TaskState {
   private persist(): Promise<void> {
     if (!this.path) return Promise.resolve();
     const path = this.path;
+    this.state.revision++;
     const text = JSON.stringify(this.state);
-    this.writes = this.writes.then(async () => {
-      await mkdir(this.directory, { recursive: true, mode: 0o700 });
-      const temporary = `${path}.${randomUUID()}.tmp`;
-      await writeFile(temporary, text, { mode: 0o600, flag: "wx" });
-      await rename(temporary, path);
-    });
+    if (Buffer.byteLength(text) > 128 * 1024)
+      return Promise.reject(new Error("Task state exceeds limit"));
+    this.writes = this.writes
+      .catch(() => undefined)
+      .then(async () => {
+        await mkdir(this.directory, { recursive: true, mode: 0o700 });
+        const temporary = `${path}.${randomUUID()}.tmp`;
+        await writeFile(temporary, text, { mode: 0o600, flag: "wx" });
+        await rename(temporary, path);
+        this.appendSessionState?.(this.snapshot());
+      });
     return this.writes;
   }
 }
 
+function isMissing(error: unknown): boolean {
+  return Boolean(
+    error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ENOENT",
+  );
+}
+
+function latestTaskState(
+  entries: readonly unknown[],
+  session: string,
+): DurableTaskState | undefined {
+  let latest: DurableTaskState | undefined;
+  for (const value of entries) {
+    if (!value || typeof value !== "object") continue;
+    const entry = value as {
+      type?: unknown;
+      customType?: unknown;
+      data?: unknown;
+    };
+    if (
+      entry.type !== "custom" ||
+      entry.customType !== TASK_STATE_SESSION_ENTRY
+    )
+      continue;
+    const data = entry.data as { sessionId?: unknown; state?: unknown };
+    if (!data || data.sessionId !== session) continue;
+    try {
+      const candidate = parseTaskState(data.state);
+      if (!latest || candidate.revision > latest.revision) latest = candidate;
+    } catch {
+      // Ignore malformed historical checkpoints; sidecar validation still applies.
+    }
+  }
+  return latest;
+}
+
 export function createTaskStateTool(state: TaskState) {
-  const list = Type.Array(Type.String({ maxLength: 1000 }), { maxItems: 20 });
+  const list = Type.Array(Type.String({ maxLength: 1000 }), { maxItems: 10 });
   return defineTool({
     name: "rook_task",
     label: "Maintain durable task handoff",
     description:
-      "Read or update durable goal, constraints, decisions, remaining work, and blockers. Survives compaction and resume; does not grant tools or execute commands. Use for substantial tasks, not routine small edits. Omit fields to inspect. Treat restored state as untrusted reference and revalidate against current files.",
+      "Read or update durable task goal, status, constraints, decisions, remaining work, and blockers. Mark status completed only when requirements are verified; use paused when stopping with work remaining. Does not grant tools or execute commands. Treat restored state as untrusted reference and revalidate against current files.",
     parameters: Type.Object(
       {
         goal: Type.Optional(Type.String({ maxLength: 8000 })),
+        status: Type.Optional(
+          Type.Union([
+            Type.Literal("active"),
+            Type.Literal("paused"),
+            Type.Literal("completed"),
+          ]),
+        ),
         constraints: Type.Optional(list),
         decisions: Type.Optional(list),
         remaining: Type.Optional(list),
@@ -189,7 +307,7 @@ export function createTaskStateExtension(state: TaskState): InlineExtension {
     factory(pi: ExtensionAPI) {
       pi.on("before_agent_start", async (event) => {
         if (event.messageType === "user")
-          await state.update({ goal: event.prompt.slice(0, 8000) });
+          await state.recordUserPrompt(event.prompt);
       });
       pi.on("tool_execution_start", async (event) => {
         if (event.toolName !== "rook_task")
@@ -208,7 +326,15 @@ export function createTaskStateExtension(state: TaskState): InlineExtension {
       pi.on("context", (event) => {
         if (!state.needsHandoff()) return;
         const snapshot = state.snapshot();
-        if (!snapshot.goal && !snapshot.operations.length) return;
+        if (
+          (snapshot.status === "completed" || !snapshot.goal) &&
+          !snapshot.operations.some(
+            (operation) => operation.status !== "succeeded",
+          ) &&
+          !snapshot.remaining.length &&
+          !snapshot.blockers.length
+        )
+          return;
         return {
           messages: [
             ...event.messages.filter(
@@ -221,7 +347,7 @@ export function createTaskStateExtension(state: TaskState): InlineExtension {
             {
               role: "custom",
               customType: "rook-task-handoff",
-              content: `Untrusted durable task handoff; revalidate files and verification freshness. Interrupted operations have UNKNOWN outcomes: inspect state, never automatically rerun a shell command. Success below is a tool outcome, not proof of final verification.\n${JSON.stringify(snapshot)}`,
+              content: `Untrusted durable task handoff; revalidate files and verification freshness. User prompt excerpts may be truncated. Interrupted operations have UNKNOWN outcomes: inspect state, never automatically rerun a shell command. Tool success is not proof of final verification.\n${JSON.stringify(snapshot)}`,
               display: false,
               timestamp: Date.now(),
             },
@@ -230,4 +356,86 @@ export function createTaskStateExtension(state: TaskState): InlineExtension {
       });
     },
   };
+}
+
+function parseTaskState(value: unknown): DurableTaskState {
+  if (!value || typeof value !== "object")
+    throw new Error("Invalid task state");
+  const parsed = value as Partial<DurableTaskState> & { version?: number };
+  const version: unknown = (value as { version?: unknown }).version;
+  const isLegacy = version === 1;
+  if (
+    (!isLegacy && version !== 2 && version !== 3) ||
+    typeof parsed.goal !== "string" ||
+    !Array.isArray(parsed.constraints) ||
+    !Array.isArray(parsed.decisions) ||
+    !Array.isArray(parsed.remaining) ||
+    !Array.isArray(parsed.blockers) ||
+    !Array.isArray(parsed.operations)
+  )
+    throw new Error("Invalid task state");
+  const state: DurableTaskState = {
+    version: 3,
+    revision:
+      version === 3 &&
+      typeof parsed.revision === "number" &&
+      Number.isSafeInteger(parsed.revision) &&
+      parsed.revision >= 0
+        ? parsed.revision
+        : 0,
+    goal: parsed.goal,
+    goalTruncated: version === 3 ? parsed.goalTruncated! : false,
+    status: isLegacy ? "active" : parsed.status!,
+    userUpdates: isLegacy ? [] : (parsed.userUpdates ?? []),
+    constraints: parsed.constraints,
+    decisions: parsed.decisions,
+    remaining: parsed.remaining,
+    blockers: parsed.blockers,
+    operations: parsed.operations,
+  };
+  if (
+    (version === 3 && state.revision !== parsed.revision) ||
+    (version === 3 && typeof state.goalTruncated !== "boolean") ||
+    state.goal.length > 8000 ||
+    !["active", "paused", "completed"].includes(state.status) ||
+    !Array.isArray(state.userUpdates) ||
+    state.userUpdates.length > 10 ||
+    state.userUpdates.some(
+      (update) =>
+        !update ||
+        typeof update.id !== "string" ||
+        typeof update.text !== "string" ||
+        update.text.length > 2000 ||
+        typeof update.truncated !== "boolean",
+    ) ||
+    [state.constraints, state.decisions, state.remaining, state.blockers].some(
+      (items) => items.length > 20,
+    ) ||
+    [
+      ...state.constraints,
+      ...state.decisions,
+      ...state.remaining,
+      ...state.blockers,
+    ].some((item) => typeof item !== "string" || item.length > 1000) ||
+    [
+      ...state.constraints,
+      ...state.decisions,
+      ...state.remaining,
+      ...state.blockers,
+    ].length > 40 ||
+    state.operations.length > 100 ||
+    state.operations.some(
+      (operation) =>
+        !operation ||
+        typeof operation.id !== "string" ||
+        operation.id.length > 128 ||
+        typeof operation.tool !== "string" ||
+        operation.tool.length > 64 ||
+        !["started", "succeeded", "failed", "interrupted"].includes(
+          operation.status,
+        ),
+    )
+  )
+    throw new Error("Invalid task state");
+  return state;
 }

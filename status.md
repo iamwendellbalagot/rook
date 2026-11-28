@@ -1,5 +1,13 @@
 # Work Handoff Status
 
+## Current handoff — improve compaction and resume recovery (2026-11-29)
+
+- **Durable task state (`src/pi/task-state.ts`):** Added explicit active/paused/completed status, retained bounded user-prompt excerpts without overwriting the original goal, marks prompt truncation, validates restored state deeply, migrates v1/v2 sidecars, recovers from branch-scoped `rook_task_state` checkpoints, and prevents parent checkpoints from leaking into forked sessions. Sidecar writes recover after transient failures; unresolved operations are not silently evicted or replayed.
+- **History retrieval (`src/pi/session-history-tool.ts`):** Added `rook_history` in Plan/Build and stdio read-only modes. It searches only the active branch, returns bounded user/assistant excerpts and compaction summaries with entry IDs, and excludes tool results and command replay. Added permission policy and focused tests.
+- **Validation:** `npm run test:harness` passes (106 tests / 15 files); `npm run typecheck`, `npm run build`, `npm run smoke`, and `git diff --check` pass. Offline tests cover malformed/migrated state, write recovery, missing sidecars, fork isolation, bounded history lookup, and tool access.
+- **Provider test pending:** User authorized up to eight requests with `gpt-6-luna` and default inference settings. A disposable startup found `azure/gpt-6-luna` but no matching API key; global Pi auth lists only `openai`, and `RDSEC_API_KEY` is unset. Model selection failed before inference, so zero requests were used. Configure Rook authentication for the intended Luna endpoint before retrying provider-backed compaction/resume tests.
+- No broad effectiveness or parity claim. Existing untracked `.rook/`, dashboard PNG, historical pilot runs, and `tui_references/` remain untouched.
+
 ## Current handoff — report capped model runs without another request (2026-11-29)
 
 - When `maxProviderRequests` or `PilotRunGuard` blocks another model request, Rook now emits a deterministic error event stating it stopped before a final response. Active Build-mode task receipts mark the run failed/incomplete and retain that outcome through aborted settlement.
