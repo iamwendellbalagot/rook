@@ -155,6 +155,7 @@ function harness(
   cwd = process.cwd(),
   sessionDir?: string,
   mode?: "ask" | "build",
+  isolatedReview = false,
 ) {
   const input = new InputQueue();
   const output: Record<string, unknown>[] = [];
@@ -163,6 +164,7 @@ function harness(
     cwd,
     ...(sessionDir ? { sessionDir } : {}),
     ...(mode ? { mode } : {}),
+    ...(isolatedReview ? { isolatedReview } : {}),
     input,
     createGateway,
     write: (message) => {
@@ -207,6 +209,24 @@ describe("Rook stdio protocol v1", () => {
     await h.task;
   });
 
+  it("reports arbitraryMcp false for isolated review processes", async () => {
+    const fixture = createFixtureGateway();
+    const h = harness(
+      vi.fn(async () => fixture.gateway),
+      process.cwd(),
+      undefined,
+      "ask",
+      true,
+    );
+    h.send(rpc(1, "initialize", { protocolVersion: 1 }));
+    const initialized = await h.next((message) => message.id === 1);
+    expect(initialized.result).toMatchObject({
+      capabilities: { arbitraryMcp: false },
+    });
+    h.input.close();
+    await h.task;
+  });
+
   it("streams an Ask session and scopes permission responses to explicit requests", async () => {
     const fixture = createFixtureGateway();
     const createGateway = vi.fn(async () => fixture.gateway);
@@ -219,7 +239,7 @@ describe("Rook stdio protocol v1", () => {
     ).toMatchObject({
       result: {
         protocolVersion: 1,
-        capabilities: { buildSessions: false, arbitraryMcp: false },
+        capabilities: { buildSessions: false, arbitraryMcp: true },
       },
     });
     expect(createGateway).toHaveBeenCalledWith(process.cwd());
@@ -632,7 +652,7 @@ describe("Rook stdio protocol v1", () => {
       capabilities: {
         mode: "build",
         buildSessions: true,
-        arbitraryMcp: false,
+        arbitraryMcp: true,
         execution: "host",
         sandbox: { enabled: false, runtime: null, available: true },
       },
@@ -706,7 +726,7 @@ describe("Rook stdio protocol v1", () => {
       const init = await h.next((m) => m.id === 1);
       expect(init.result).toMatchObject({
         capabilities: {
-          arbitraryMcp: false,
+          arbitraryMcp: true,
           capabilitiesInspection: true,
           mcpConfig: true,
         },
@@ -718,7 +738,7 @@ describe("Rook stdio protocol v1", () => {
       const snapJson = JSON.stringify(snap1.result);
       expect(snapJson).not.toContain("super-secret-token-value");
       expect(snap1.result).toMatchObject({
-        arbitraryMcpEnabled: false,
+        arbitraryMcpEnabled: true,
         skills: [
           expect.objectContaining({
             name: "auditor",
@@ -782,7 +802,7 @@ describe("Rook stdio protocol v1", () => {
         configured: "valid",
         enabled: true,
         connected: false,
-        connectionStatus: "blocked_by_stdio_policy",
+        connectionStatus: "not_connected",
       });
 
       h.send(

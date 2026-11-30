@@ -181,12 +181,19 @@ describe("host tool permissions", () => {
     ).toBe(true);
   });
 
-  it("blocks MCP in Plan mode and grants individual MCP tools in Build mode", async () => {
+  it("allows MCP in Plan mode only as one-time approval and grants individual MCP tools in Build mode", async () => {
     const { policy } = await workspace();
     policy.setExternalAccessPrompt(async () => "session");
     expect(
       (await policy.check("mcp__github__delete", {}, "plan")).allowed,
     ).toBe(false);
+    policy.setExternalAccessPrompt(async (request) => {
+      expect(request.rememberAllowed).toBe(false);
+      return "once";
+    });
+    expect(
+      (await policy.check("mcp__github__delete", {}, "plan-once")).allowed,
+    ).toBe(true);
     policy.setMode("build");
     policy.setExternalAccessPrompt(undefined);
     expect(

@@ -55,27 +55,25 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     let cwd: string | undefined;
     let mode: StdioMode | undefined;
     let autoApprove = false;
+    let isolatedReview = false;
+    const usage =
+      "Usage: rook --stdio [--cwd PATH] [--mode ask|build] [--auto-approve] [--isolated-review]";
     for (let index = 1; index < args.length; index++) {
       const arg = args[index];
       if (arg === "--cwd") {
-        if (cwd !== undefined || !args[index + 1])
-          throw new Error(
-            "Usage: rook --stdio [--cwd PATH] [--mode ask|build] [--auto-approve]",
-          );
+        if (cwd !== undefined || !args[index + 1]) throw new Error(usage);
         cwd = args[++index];
       } else if (arg === "--mode") {
         const value = args[++index];
         if (mode !== undefined || (value !== "ask" && value !== "build"))
-          throw new Error(
-            "Usage: rook --stdio [--cwd PATH] [--mode ask|build] [--auto-approve]",
-          );
+          throw new Error(usage);
         mode = value;
       } else if (arg === "--auto-approve") {
         autoApprove = true;
+      } else if (arg === "--isolated-review") {
+        isolatedReview = true;
       } else {
-        throw new Error(
-          "Usage: rook --stdio [--cwd PATH] [--mode ask|build] [--auto-approve]",
-        );
+        throw new Error(usage);
       }
     }
     await runStdioProcess(
@@ -83,6 +81,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       process.env.LAPLACE_ROOK_SESSION_DIR,
       mode ?? "ask",
       autoApprove,
+      isolatedReview,
     );
     return;
   }

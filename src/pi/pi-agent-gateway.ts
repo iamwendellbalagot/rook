@@ -9,6 +9,7 @@ import {
   createToolSearchExtension,
   defineTool,
   type AgentSession,
+  type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
@@ -25,6 +26,9 @@ import type {
   CurrentSessionInfo,
   ExternalAccessGrant,
   ForkPoint,
+  McpCommandHost,
+  McpCommandNotice,
+  McpCommandResult,
   ModelInfo,
   PermissionDecision,
   PermissionMode,
@@ -119,6 +123,7 @@ import {
 } from "./subagents.js";
 
 const AVAILABLE_TOOLS = ["read", "find", "ls", "edit", "write", "bash"];
+const MCP_LOGIN_ID = "mcp";
 const PLAN_TOOLS = [
   "read",
   "find",
@@ -156,23 +161,31 @@ function activeToolsForSession(
   readOnlyTools?: string[],
   pilotRunGuard?: PilotRunGuard,
   allowedTools?: string[],
+  mcpAccess = true,
 ): string[] {
   if (pilotRunGuard) return [...pilotRunGuard.allowedTools];
+  const mcpTools = mcpAccess ? mcpToolsFor(session) : [];
   if (readOnlyTools)
-    return readOnlyTools.filter((name) => PLAN_TOOLS.includes(name));
+    return [
+      ...readOnlyTools.filter((name) => PLAN_TOOLS.includes(name)),
+      ...mcpTools,
+    ];
   if (allowedTools) {
     const allowedForMode = activeToolsFor(mode);
-    return allowedTools.filter((name) => allowedForMode.includes(name));
+    return [
+      ...allowedTools.filter((name) => allowedForMode.includes(name)),
+      ...mcpTools,
+    ];
   }
+  return [...activeToolsFor(mode), ...mcpTools];
+}
+
+function mcpToolsFor(session: AgentSession): string[] {
   const mcpTools = session
     .getAllTools()
     .map((tool) => tool.name)
     .filter((name) => name.startsWith("mcp__"));
-  return [
-    ...activeToolsFor(mode),
-    ...(mcpTools.length > 0 ? ["codemode", "tool_search"] : []),
-    ...mcpTools,
-  ];
+  return mcpTools.length > 0 ? ["codemode", "tool_search", ...mcpTools] : [];
 }
 
 export async function createPiAgentGateway(
@@ -190,6 +203,10 @@ export async function createPiAgentGateway(
     memoryCapture?: MemoryCaptureManager;
     readOnlyTools?: string[];
     allowedTools?: string[];
+    /** False for isolated security review: no MCP servers, MCP tools, or codemode. */
+    mcpAccess?: boolean;
+    /** Host channels for MCP sign-in events and redirect prompts. */
+    mcpHost?: McpCommandHost;
     reviewBudget?: ReviewBudget;
     maxOutputTokensPerResponse?: number;
     maxProviderRequests?: number;
@@ -345,7 +362,7 @@ export async function createPiAgentGateway(
             };
           },
           extensionFactories: [
-            ...(!options.isolatedEvaluation
+            ...(!options.isolatedEvaluation && options.mcpAccess !== false
               ? [
                   createCodemodeExtension(),
                   createToolSearchExtension(),
@@ -474,8 +491,9 @@ export async function createPiAgentGateway(
                 "rook_code",
                 "rook_impact",
                 TASK_CHECKLIST_TOOL_NAME,
-                "codemode",
-                "tool_search",
+                ...(options.mcpAccess !== false
+                  ? ["codemode", "tool_search"]
+                  : []),
                 "rook_task",
                 "rook_history",
                 "rook_job",
@@ -543,9 +561,68 @@ export async function createPiAgentGateway(
     },
   );
 
+  let mcpCommand:
+    | { notices: McpCommandNotice[]; stream: boolean; signal: AbortSignal }
+    | undefined;
+  // Pi's interactive `theme` singleton is not exported; stdio has no TUI theme.
+  const mcpUiContext: Omit<ExtensionUIContext, "theme"> = {
+    select: async () => undefined,
+    confirm: async () => false,
+    input: async (title, placeholder) => {
+      if (!mcpCommand || !options.mcpHost) return undefined;
+      return options.mcpHost.prompt(
+        MCP_LOGIN_ID,
+        {
+          type: "text",
+          message: title,
+          ...(placeholder ? { placeholder } : {}),
+        },
+        mcpCommand.signal,
+      );
+    },
+    notify: (message, level = "info") => {
+      if (!mcpCommand) return;
+      mcpCommand.notices.push({ level, message });
+      if (!mcpCommand.stream) return;
+      const url = /https?:\/\/\S+/.exec(message)?.[0];
+      options.mcpHost?.notify(
+        MCP_LOGIN_ID,
+        url
+          ? { type: "auth_url", url, instructions: message }
+          : { type: "info", message },
+      );
+    },
+    onTerminalInput: () => () => {},
+    setStatus: () => {},
+    setWorkingMessage: () => {},
+    setWorkingVisible: () => {},
+    setWorkingIndicator: () => {},
+    setHiddenThinkingLabel: () => {},
+    setWidget: () => {},
+    setFooter: () => {},
+    setHeader: () => {},
+    setTitle: () => {},
+    custom: () =>
+      Promise.reject(new Error("Custom UI is unavailable in Rook.")),
+    pasteToEditor: () => {},
+    setEditorText: () => {},
+    getEditorText: () => "",
+    editor: async () => undefined,
+    addAutocompleteProvider: () => {},
+    setEditorComponent: () => {},
+    getEditorComponent: () => undefined,
+    getAllThemes: () => [],
+    getTheme: () => undefined,
+    setTheme: () => ({ success: false, error: "Themes are unavailable." }),
+    getToolsExpanded: () => false,
+    setToolsExpanded: () => {},
+  };
+
   const bindSession = async (session: AgentSession): Promise<void> => {
     unsubscribe?.();
-    await session.bindExtensions({});
+    await session.bindExtensions({
+      uiContext: mcpUiContext as ExtensionUIContext,
+    });
     if (
       !options.isolatedEvaluation &&
       !options.reviewBudget &&
@@ -621,6 +698,7 @@ export async function createPiAgentGateway(
         options.readOnlyTools,
         options.pilotRunGuard,
         options.allowedTools,
+        options.mcpAccess !== false,
       ),
     );
     policy.clearSessionPermissionGrants();
@@ -944,6 +1022,7 @@ export async function createPiAgentGateway(
           options.readOnlyTools,
           options.pilotRunGuard,
           options.allowedTools,
+          options.mcpAccess !== false,
         ),
       );
     },
@@ -1342,6 +1421,26 @@ export async function createPiAgentGateway(
       return runtime.session.resourceLoader
         .getPrompts()
         .prompts.map(({ name, description }) => ({ name, description }));
+    },
+    async runMcpCommand(
+      command: string,
+      stream: boolean,
+    ): Promise<McpCommandResult> {
+      if (options.isolatedEvaluation || options.mcpAccess === false)
+        throw new Error("MCP servers are unavailable in this session.");
+      if (mcpCommand) throw new Error("Another MCP command is still running.");
+      const notices: McpCommandNotice[] = [];
+      mcpCommand = {
+        notices,
+        stream,
+        signal: new AbortController().signal,
+      };
+      try {
+        await runtime.session.prompt(command ? `/mcp ${command}` : "/mcp");
+      } finally {
+        mcpCommand = undefined;
+      }
+      return { notices };
     },
     isResourceCommand(prompt: string): boolean {
       const command = prompt.trim().split(/\s+/, 1)[0];

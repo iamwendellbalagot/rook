@@ -13,6 +13,7 @@ import type {
   SessionInfo,
 } from "../pi/agent-gateway.js";
 import { BUILD_TOOLS, createPiAgentGateway } from "../pi/pi-agent-gateway.js";
+import { parseMcpStatus } from "../pi/mcp-status.js";
 import {
   loadWorkspaceModelProviders,
   workspaceEndpointFingerprint,
@@ -72,6 +73,8 @@ export interface StdioProtocolOptions {
   sessionDir?: string;
   mode?: StdioMode;
   autoApprove?: boolean;
+  /** Isolated security review: no MCP servers, MCP tools, or codemode. */
+  isolatedReview?: boolean;
   input: AsyncIterable<string | Error>;
   write: Write;
   onError?: (message: string) => void;
@@ -425,10 +428,15 @@ export async function runStdioProtocol(
                 ? { autoApprove: options.autoApprove }
                 : {}),
               // Tool scope is fixed for the lifetime of the stdio process:
-              // ask processes stay read-only; build processes pin BUILD_TOOLS without arbitrary MCP.
+              // ask processes stay read-only apart from approved MCP calls; build processes pin BUILD_TOOLS.
               ...(processMode === "build"
                 ? { allowedTools: [...BUILD_TOOLS] }
                 : { readOnlyTools: READ_ONLY_TOOLS }),
+              mcpAccess: options.isolatedReview !== true,
+              mcpHost: {
+                prompt: requestAuthPrompt,
+                notify: emitAuthEvent,
+              },
             }));
         gateway = options.sessionDir
           ? await factory(cwd, options.sessionDir)
@@ -493,7 +501,7 @@ export async function runStdioProtocol(
               current: "off",
               available: [],
             },
-            arbitraryMcp: false,
+            arbitraryMcp: options.isolatedReview !== true,
             capabilitiesInspection: true,
             mcpConfig: true,
           },
@@ -998,6 +1006,7 @@ export async function runStdioProtocol(
           const cwd = workspacePath ?? resolve(options.cwd ?? process.cwd());
           const snapshot = await collectCapabilitiesSnapshot(cwd, {
             projectTrusted: params.projectTrusted === true,
+            arbitraryMcpEnabled: options.isolatedReview !== true,
           });
           respond(id, snapshot);
           return;
@@ -1020,6 +1029,38 @@ export async function runStdioProtocol(
             params.scope,
           );
           respond(id, inspected);
+          return;
+        }
+        case "mcp/status": {
+          const current = requireReady();
+          if (!current.runMcpCommand)
+            throw new RpcError(-32004, "MCP status is unavailable.");
+          const result = await current.runMcpCommand("", false);
+          const report = parseMcpStatus(
+            result.notices.map((notice) => notice.message).join("\n"),
+          );
+          respond(id, { ...report, notices: result.notices });
+          return;
+        }
+        case "mcp/action": {
+          const current = requireIdle();
+          const action = params.action;
+          const name = params.name;
+          if (
+            (action !== "login" &&
+              action !== "logout" &&
+              action !== "reconnect") ||
+            typeof name !== "string" ||
+            !/^[A-Za-z0-9_.-]{1,128}$/.test(name)
+          )
+            throw new RpcError(
+              -32602,
+              "action (login, logout, reconnect) and a valid server name are required.",
+            );
+          if (!current.runMcpCommand)
+            throw new RpcError(-32004, "MCP actions are unavailable.");
+          const result = await current.runMcpCommand(`${action} ${name}`, true);
+          respond(id, { notices: result.notices });
           return;
         }
         case "mcp/update": {
@@ -1205,6 +1246,7 @@ export async function runStdioProcess(
   sessionDir?: string,
   mode: StdioMode = "ask",
   autoApprove = false,
+  isolatedReview = false,
 ): Promise<void> {
   const input = readProtocolLines(process.stdin);
   await runStdioProtocol({
@@ -1212,6 +1254,7 @@ export async function runStdioProcess(
     ...(sessionDir ? { sessionDir } : {}),
     mode,
     autoApprove,
+    isolatedReview,
     input,
     write: async (message) => {
       const output = `${JSON.stringify(message)}\n`;

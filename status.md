@@ -1,5 +1,13 @@
 # Work Handoff Status
 
+## Current handoff — native MCP in Laplace stdio sessions (2026-11-30)
+
+- **Stdio MCP access (`src/pi/pi-agent-gateway.ts`, `src/protocol/stdio.ts`):** Non-isolated stdio sessions now keep `codemode`, `tool_search`, and `mcp__*` active in Ask and Build. `arbitraryMcp` is `true` in `initialize` and `capabilities/snapshot` reports `not_connected` (replaces `blocked_by_stdio_policy`). `--isolated-review` (`src/index.ts`) disables MCP servers, MCP tools, and codemode, and reports `arbitraryMcp: false`.
+- **Plan-mode approval (`src/policy/tool-policy.ts`):** MCP calls in Ask mode go through the permission prompt as one-time approvals (`rememberAllowed: false`). Build mode keeps remember and auto-approve behavior.
+- **Status and sign-in RPCs (`src/pi/mcp-status.ts`, `src/protocol/stdio.ts`):** `mcp/status` runs Pi's `/mcp` command and parses its text into servers, states, tool counts, and config issues. `mcp/action` runs `/mcp login|logout|reconnect <name>` while idle. Sign-in URLs stream as `auth_url` events and redirect prompts reuse `provider/auth_prompt` (`loginId: "mcp"`).
+- **Validation:** `tsc --noEmit`; `npx vitest run tests/policy/tool-policy.test.ts tests/protocol/stdio.test.ts tests/pi/mcp-status.test.ts` (33 passed). Not run: full suite, PTY, integration.
+- Laplace side (Rust/UI wiring for `--isolated-review`, status pills, and sign-in actions) is handled in the `laplace` repo.
+
 ## Current handoff — improve compaction and resume recovery (2026-11-29)
 
 - **Durable task state (`src/pi/task-state.ts`):** Added explicit active/paused/completed status, retained bounded user-prompt excerpts without overwriting the original goal, marks prompt truncation, validates restored state deeply, migrates v1/v2 sidecars, recovers from branch-scoped `rook_task_state` checkpoints, and prevents parent checkpoints from leaking into forked sessions. Sidecar writes recover after transient failures; unresolved operations are not silently evicted or replayed.

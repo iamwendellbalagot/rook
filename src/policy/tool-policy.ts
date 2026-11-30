@@ -246,8 +246,8 @@ export class ToolPolicy {
         "rook_history",
         "rook_agent",
       ].includes(name);
-    if (this.mode !== "build" && (mutation || shell || mcp || !knownRead))
-      return "Plan mode blocks mutations, shell, MCP, and tools with unknown effects; switch to Build mode.";
+    if (this.mode !== "build" && (mutation || shell || (!mcp && !knownRead)))
+      return "Plan mode blocks mutations, shell, and tools with unknown effects; switch to Build mode.";
     const rawCommand = shell ? input.command : undefined;
     if (shell) {
       if (
@@ -433,6 +433,7 @@ export class ToolPolicy {
                 ? input.query
                 : "*",
         });
+        if (mcp) remember = this.mode === "build";
         request = mcp
           ? {
               toolName: name,

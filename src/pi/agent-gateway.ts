@@ -220,6 +220,25 @@ export interface SandboxStatus {
   available: boolean;
 }
 
+export interface McpCommandNotice {
+  level: "info" | "warning" | "error";
+  message: string;
+}
+
+export interface McpCommandResult {
+  notices: McpCommandNotice[];
+}
+
+/** Host channels MCP sign-in uses: streamed events and redirect-URL prompts. */
+export interface McpCommandHost {
+  prompt(
+    loginId: string,
+    prompt: ProviderAuthPrompt,
+    signal: AbortSignal,
+  ): Promise<string>;
+  notify(loginId: string, event: ProviderAuthEvent): void;
+}
+
 export interface AgentGateway {
   isRunning(): boolean;
   send(prompt: string, disposition?: PromptDisposition): Promise<void>;
@@ -243,6 +262,8 @@ export interface AgentGateway {
   listSkills(): AgentResource[];
   listPromptTemplates(): AgentResource[];
   isResourceCommand(prompt: string): boolean;
+  /** Runs Pi's `/mcp` command (status when `command` is empty) and returns its notices. */
+  runMcpCommand?(command: string, stream: boolean): Promise<McpCommandResult>;
   listForkPoints(): ForkPoint[];
   fork(entryId: string): Promise<void>;
   compact(customInstructions?: string): Promise<SessionCompactionResult>;

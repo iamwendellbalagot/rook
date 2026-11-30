@@ -39,7 +39,7 @@ export interface CapabilityMcpServerSummary {
   enabled: boolean;
   connected: boolean;
   connectionStatus:
-    | "blocked_by_stdio_policy"
+    | "not_connected"
     | "disabled"
     | "untrusted_project"
     | "invalid_config";
@@ -69,7 +69,7 @@ export interface RookParityItem {
 
 export interface CapabilitiesSnapshot {
   runtimeSource: "rook_stdio";
-  arbitraryMcpEnabled: false;
+  arbitraryMcpEnabled: boolean;
   projectTrusted: boolean;
   skillDirectories: { project: string; global: string };
   mcpConfigPaths: { project: string; global: string };
@@ -161,10 +161,9 @@ const ROOK_PARITY_INVENTORY: RookParityItem[] = [
   {
     id: "mcp-runtime",
     feature: "Live MCP tool execution",
-    status: "terminal_handoff",
+    status: "native",
     detail:
-      "Blocked in Laplace stdio sessions (arbitraryMcp: false). Open Rook Terminal to connect and authorize MCP calls.",
-    terminalCommand: "rook",
+      "Runs in Rook stdio sessions with per-call approval in Ask mode; sign-in and status are native. Isolated security review never loads MCP.",
   },
   {
     id: "project-memory",
@@ -380,9 +379,9 @@ function summarizeMcpEntry(
     (entry.scope === "global" || projectTrusted);
 
   let connectionStatus: CapabilityMcpServerSummary["connectionStatus"] =
-    "blocked_by_stdio_policy";
+    "not_connected";
   let connectionNote =
-    "Not connected: Laplace stdio sessions pin arbitraryMcp=false. Use Rook Terminal to connect and invoke MCP tools.";
+    "Not connected until a Rook session starts. Live status and sign-in appear once it runs.";
   if (configured === "invalid") {
     connectionStatus = "invalid_config";
     connectionNote = errors[0] ?? "Configuration is invalid.";
@@ -419,7 +418,11 @@ function summarizeMcpEntry(
 
 export async function collectCapabilitiesSnapshot(
   cwd: string,
-  options: { projectTrusted?: boolean; agentDir?: string } = {},
+  options: {
+    projectTrusted?: boolean;
+    agentDir?: string;
+    arbitraryMcpEnabled?: boolean;
+  } = {},
 ): Promise<CapabilitiesSnapshot> {
   const projectTrusted = Boolean(options.projectTrusted);
   const skillDirectories = getRookSkillDirectories(cwd);
@@ -488,7 +491,7 @@ export async function collectCapabilitiesSnapshot(
 
   return {
     runtimeSource: "rook_stdio",
-    arbitraryMcpEnabled: false,
+    arbitraryMcpEnabled: options.arbitraryMcpEnabled === true,
     projectTrusted,
     skillDirectories,
     mcpConfigPaths,
