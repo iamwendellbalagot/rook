@@ -497,6 +497,7 @@ export async function runStdioProtocol(
                 }),
             steering: true,
             compact: true,
+            fileUndo: true,
             thinking: gateway.getThinkingInfo?.() ?? {
               current: "off",
               available: [],
@@ -852,6 +853,20 @@ export async function runStdioProtocol(
               : undefined;
           const result = await current.compact(customInstructions);
           respond(id, { workspaceId, sessionId, ...result });
+          return;
+        }
+        case "session/undo": {
+          const current = requireIdle();
+          if (
+            params.confirm !== undefined &&
+            typeof params.confirm !== "boolean"
+          )
+            throw new RpcError(-32602, "confirm must be a boolean.");
+          const message =
+            params.confirm === true
+              ? await current.undoLastFileChange()
+              : current.getUndoPreview();
+          respond(id, { workspaceId, sessionId, message });
           return;
         }
         case "model/thinking": {

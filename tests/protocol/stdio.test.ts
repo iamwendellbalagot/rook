@@ -898,4 +898,39 @@ describe("Rook stdio protocol v1", () => {
     h.input.close();
     await h.task;
   });
+
+  it("previews and restores the last file edit through session/undo", async () => {
+    const fixture = createFixtureGateway();
+    fixture.gateway.getUndoPreview = vi.fn(
+      () => "Rook can restore its last file edit: src/a.ts.",
+    );
+    fixture.gateway.undoLastFileChange = vi.fn(
+      async () => "Restored Rook's last edit to src/a.ts.",
+    );
+
+    const h = harness(vi.fn(async () => fixture.gateway), process.cwd(), undefined, "build");
+    h.send(rpc(1, "initialize", { protocolVersion: 1 }));
+    const init = await h.next((m) => m.id === 1);
+    expect(init.result).toMatchObject({ capabilities: { fileUndo: true } });
+
+    h.send(rpc(2, "session/new", { mode: "build" }));
+    await h.next((m) => m.id === 2);
+
+    h.send(rpc(3, "session/undo", {}));
+    const preview = await h.next((m) => m.id === 3);
+    expect(preview.result).toMatchObject({
+      message: "Rook can restore its last file edit: src/a.ts.",
+    });
+    expect(fixture.gateway.undoLastFileChange).not.toHaveBeenCalled();
+
+    h.send(rpc(4, "session/undo", { confirm: true }));
+    const restored = await h.next((m) => m.id === 4);
+    expect(restored.result).toMatchObject({
+      message: "Restored Rook's last edit to src/a.ts.",
+    });
+    expect(fixture.gateway.undoLastFileChange).toHaveBeenCalledTimes(1);
+
+    h.input.close();
+    await h.task;
+  });
 });
