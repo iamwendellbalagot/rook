@@ -3,6 +3,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { rookHome } from "../policy/permissions.js";
 
+const WRITE_DELAY_MS = 300;
+
 export interface JournalEvent {
   cursor: number;
   [key: string]: unknown;
@@ -15,6 +17,7 @@ export class EventJournal {
   private writing = false;
   private dirty = false;
   private bytes = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
   private constructor(
     private readonly directory: string,
     private readonly path: string,
@@ -75,8 +78,17 @@ export class EventJournal {
     while (this.events.length > 500 || this.bytes > 1024 * 1024)
       this.bytes -= Buffer.byteLength(JSON.stringify(this.events.shift()!));
     this.dirty = true;
-    this.queueWrite();
+    this.scheduleWrite();
     return record;
+  }
+  /** Streamed tokens arrive far faster than the tail can be serialized; batch them. */
+  private scheduleWrite(): void {
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.queueWrite();
+    }, WRITE_DELAY_MS);
+    this.timer.unref?.();
   }
   private queueWrite(): void {
     if (!this.writing) {
@@ -116,6 +128,11 @@ export class EventJournal {
     };
   }
   async flush(): Promise<void> {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    if (this.dirty) this.queueWrite();
     let pending: Promise<void>;
     do {
       pending = this.writes;

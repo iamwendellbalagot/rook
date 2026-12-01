@@ -1,6 +1,11 @@
 # Work Handoff Status
 
-## Current handoff — native MCP in Laplace stdio sessions (2026-11-30)
+## Current handoff — batch event journal writes during streaming (2026-12-01)
+
+- **Event journal (`src/protocol/event-journal.ts`):** Disk writes are batched on a 300ms unref'd timer instead of starting a serialize-and-rename of up to 1 MB on every streamed token. `append` stays synchronous in memory, and `flush()` still forces an immediate write before `session/replay` and turn completion. Previously the back-to-back writes blocked Rook's event loop, which delayed stdout deltas and made the dock stall, then burst.
+- **Validation:** `tsc --noEmit`; `npx vitest run tests/protocol/event-journal.test.ts` (1 passed); `prettier --check`. Manual check of the dock stall in a running window pending.
+
+## Previous handoff — native MCP in Laplace stdio sessions (2026-11-30)
 
 - **Stdio MCP access (`src/pi/pi-agent-gateway.ts`, `src/protocol/stdio.ts`):** Non-isolated stdio sessions now keep `codemode`, `tool_search`, and `mcp__*` active in Ask and Build. `arbitraryMcp` is `true` in `initialize` and `capabilities/snapshot` reports `not_connected` (replaces `blocked_by_stdio_policy`). `--isolated-review` (`src/index.ts`) disables MCP servers, MCP tools, and codemode, and reports `arbitraryMcp: false`.
 - **Plan-mode approval (`src/policy/tool-policy.ts`):** MCP calls in Ask mode go through the permission prompt as one-time approvals (`rememberAllowed: false`). Build mode keeps remember and auto-approve behavior.
