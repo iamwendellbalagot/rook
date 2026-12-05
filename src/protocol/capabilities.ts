@@ -13,6 +13,7 @@ import {
   loadWorkspaceModelProviders,
   workspaceEndpointFingerprint,
 } from "../pi/workspace-models.js";
+import { loadSubagentProfiles } from "../pi/subagents.js";
 
 const MAX_SKILL_INSPECT_BYTES = 64 * 1024;
 const SERVER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -59,6 +60,13 @@ export interface CapabilityWorkspaceProviderSummary {
   source: "workspace";
 }
 
+export interface CapabilitySubagentSummary {
+  name: string;
+  description: string;
+  source: "builtin" | "project";
+  tools: string[];
+}
+
 export interface RookParityItem {
   id: string;
   feature: string;
@@ -77,6 +85,7 @@ export interface CapabilitiesSnapshot {
   mcpServers: CapabilityMcpServerSummary[];
   mcpErrors: string[];
   workspaceProviders: CapabilityWorkspaceProviderSummary[];
+  subagents?: CapabilitySubagentSummary[];
   parityInventory: RookParityItem[];
 }
 
@@ -489,6 +498,17 @@ export async function collectCapabilitiesSnapshot(
       };
     });
 
+  const subagents: CapabilitySubagentSummary[] = await loadSubagentProfiles(cwd)
+    .then((profiles) =>
+      profiles.map((profile) => ({
+        name: profile.name,
+        description: profile.description,
+        source: profile.source ?? "project",
+        tools: [...profile.tools],
+      })),
+    )
+    .catch(() => []);
+
   return {
     runtimeSource: "rook_stdio",
     arbitraryMcpEnabled: options.arbitraryMcpEnabled === true,
@@ -499,6 +519,7 @@ export async function collectCapabilitiesSnapshot(
     mcpServers,
     mcpErrors,
     workspaceProviders,
+    subagents,
     parityInventory: ROOK_PARITY_INVENTORY,
   };
 }

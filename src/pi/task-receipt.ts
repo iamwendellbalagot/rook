@@ -6,6 +6,29 @@ import {
 import { scanShell } from "../policy/shell-scanner.js";
 
 const MAX_ROWS = 12;
+
+export type TaskVerificationStatus =
+  | "verified"
+  | "stale"
+  | "failed"
+  | "blocked"
+  | "unverified"
+  | "no_edits";
+
+export interface TaskReceiptCheckSummary {
+  label: string;
+  status: "passed" | "stale" | "failed" | "blocked" | "incomplete";
+}
+
+export interface TaskReceiptSummary {
+  outcome: "finished" | "failed" | "cancelled";
+  verificationStatus: TaskVerificationStatus;
+  editedFiles: string[];
+  unattributedFiles: string[];
+  checks: TaskReceiptCheckSummary[];
+  partial: boolean;
+  incompleteNotice?: string;
+}
 const CHECK_PREFIX =
   /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test(?::[\w:-]{1,32})?|check|typecheck|lint|build)|(?:npx\s+)?(?:vitest|jest|mocha|pytest|tsc|eslint)|(?:go|cargo)\s+test|node\s+--test|python(?:3)?\s+-m\s+pytest)(?=\s|$)/;
 const READ_ONLY_TOOLS = new Set([
@@ -120,6 +143,106 @@ export class TaskReceipt {
     return this.notice !== undefined;
   }
 
+  private unattributedChanges(
+    before: ReturnType<typeof snapshot>,
+    end: ReturnType<typeof snapshot>,
+  ): string[] {
+    if (!before || !end || before.head !== end.head) return [];
+    const observed = (scope: NonNullable<typeof before>, path: string) =>
+      scope.paths.get(path) !== undefined ||
+      (!scope.partial && !scope.paths.has(path));
+    const paths = new Set([...before.paths.keys(), ...end.paths.keys()]);
+    return [...paths].filter(
+      (path) =>
+        !this.edits.has(path) &&
+        observed(before, path) &&
+        observed(end, path) &&
+        before.paths.get(path) !== end.paths.get(path),
+    );
+  }
+
+  hasObservedEdits(): boolean {
+    if (this.edits.size > 0) return true;
+    return this.unattributedChanges(this.start, snapshot(this.cwd)).length > 0;
+  }
+
+  summary(): TaskReceiptSummary {
+    const end = snapshot(this.cwd);
+    const before = this.start;
+    const endFingerprint = fingerprint(end);
+    const unattributedFiles = this.unattributedChanges(before, end);
+    const editedFiles = [...this.edits];
+    const latestByLabel = new Map<string, TaskReceiptCheckSummary>();
+    for (const check of this.checks.values()) {
+      let status: TaskReceiptCheckSummary["status"];
+      switch (check.status) {
+        case "started":
+          status = "incomplete";
+          break;
+        case "blocked":
+          status = "blocked";
+          break;
+        case "failed or incomplete":
+          status = "failed";
+          break;
+        case "passed":
+          status =
+            check.revision === this.revision &&
+            check.fingerprint !== undefined &&
+            check.fingerprint === endFingerprint
+              ? "passed"
+              : "stale";
+          break;
+      }
+      latestByLabel.set(check.label, { label: check.label, status });
+    }
+    const checks = [...latestByLabel.values()];
+
+    const hasEdits = editedFiles.length > 0 || unattributedFiles.length > 0;
+    const hasFailed = checks.some(
+      (check) => check.status === "failed" || check.status === "incomplete",
+    );
+    const hasStale = checks.some((check) => check.status === "stale");
+    const hasPassed = checks.some((check) => check.status === "passed");
+    const hasBlocked = checks.some((check) => check.status === "blocked");
+
+    let verificationStatus: TaskVerificationStatus;
+    if (!hasEdits && checks.length === 0) {
+      verificationStatus = "no_edits";
+    } else if (hasFailed) {
+      verificationStatus = "failed";
+    } else if (hasStale) {
+      verificationStatus = "stale";
+    } else if (hasPassed) {
+      verificationStatus = "verified";
+    } else if (hasBlocked) {
+      verificationStatus = "blocked";
+    } else if (!hasEdits) {
+      verificationStatus = "no_edits";
+    } else {
+      verificationStatus = "unverified";
+    }
+
+    const partial =
+      !before ||
+      !end ||
+      before.head !== end.head ||
+      before.partial ||
+      end.partial ||
+      this.partial ||
+      this.pendingEdits.size > 0;
+
+    return {
+      outcome: this.outcome,
+      verificationStatus,
+      editedFiles,
+      unattributedFiles: unattributedFiles.slice(0, MAX_ROWS),
+      checks,
+      partial,
+      ...(this.notice !== undefined ? { incompleteNotice: this.notice } : {}),
+    };
+  }
+
   render(): string {
     const end = snapshot(this.cwd);
     const before = this.start;
@@ -137,20 +260,11 @@ export class TaskReceipt {
     };
     list("Successful Rook edit/write", this.edits);
     if (before) list("Dirty at run start", before.paths.keys());
-    if (before && end && before.head === end.head) {
-      const observed = (scope: typeof before, path: string) =>
-        scope.paths.get(path) !== undefined ||
-        (!scope.partial && !scope.paths.has(path));
-      const paths = new Set([...before.paths.keys(), ...end.paths.keys()]);
+    const unattributed = this.unattributedChanges(before, end);
+    if (unattributed.length) {
       list(
         "Observed dirty-state changes not attributed to file tools",
-        [...paths].filter(
-          (path) =>
-            !this.edits.has(path) &&
-            observed(before, path) &&
-            observed(end, path) &&
-            before.paths.get(path) !== end.paths.get(path),
-        ),
+        unattributed,
       );
     }
     if (

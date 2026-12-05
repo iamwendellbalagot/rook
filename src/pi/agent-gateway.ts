@@ -1,4 +1,5 @@
 import type { TaskChecklistItem } from "./task-checklist.js";
+import type { TaskReceiptSummary } from "./task-receipt.js";
 import type { SubagentProfile } from "./subagents.js";
 import type { SessionPredictionStats } from "./plyth-contracts.js";
 
@@ -46,8 +47,18 @@ export type AgentEvent =
       error?: string;
     }
   | { type: "todo_updated"; tasks: TaskChecklistItem[] }
+  | { type: "subagent_started"; id: string; name: string; task: string }
+  | {
+      type: "subagent_finished";
+      id: string;
+      name: string;
+      status: "ok" | "error" | "cancelled";
+      durationMs: number;
+      summary?: string;
+      error?: string;
+    }
   | { type: "run_settled"; aborted: boolean }
-  | { type: "task_receipt"; text: string }
+  | { type: "task_receipt"; text: string; summary?: TaskReceiptSummary }
   | { type: "memory_supplied"; ids: readonly string[] }
   | { type: "error"; message: string };
 

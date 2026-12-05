@@ -427,4 +427,32 @@ describe("Rook execution policy", () => {
       "skills are disabled in this session",
     );
   });
+
+  it("includes project verification recipe hints when provided", () => {
+    const handlers = new Map<string, (...args: any[]) => unknown>();
+    const extension = createExecutionPolicyExtension(() => "build", undefined, {
+      projectRecipes: [
+        {
+          name: "typecheck",
+          program: "pnpm",
+          args: ["typecheck"],
+          command: "pnpm typecheck",
+        },
+      ],
+    });
+    if (typeof extension === "function")
+      throw new Error("Expected a named extension.");
+    extension.factory({
+      on: (event: string, handler: (...args: any[]) => unknown) => {
+        handlers.set(event, handler);
+        return () => handlers.delete(event);
+      },
+    } as unknown as ExtensionAPI);
+    const res = handlers.get("before_agent_start")?.({
+      systemPrompt: "base",
+    }) as { systemPrompt: string };
+    expect(res.systemPrompt).toContain(
+      "Project verification recipes (.laplace/recipes.toml): typecheck (pnpm typecheck)",
+    );
+  });
 });

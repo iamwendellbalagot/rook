@@ -122,3 +122,54 @@ it("detects and blocks repetitive duplicate tool calls with loop guard", () => {
   // Different command resets counter
   expect(triggerTool("bash", { command: "ls" })).toBeUndefined();
 });
+
+it("computes structured TaskReceiptSummary states accurately across edits, failures, staleness, and retries", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-receipt-summary-"));
+  try {
+    const cwd = await realpath(root);
+    const file = (name: string) => join(cwd, name);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd, stdio: "ignore" });
+    git("init");
+    await writeFile(file("app.ts"), "export const a = 1;\n");
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-m",
+      "Initial",
+    );
+
+    const receipt = new TaskReceipt(cwd);
+    expect(receipt.summary().verificationStatus).toBe("no_edits");
+
+    receipt.started("edit", "e1", { path: file("app.ts") });
+    await writeFile(file("app.ts"), "export const a = 2;\n");
+    receipt.finished("e1", false);
+    expect(receipt.summary()).toMatchObject({
+      verificationStatus: "unverified",
+      editedFiles: ["app.ts"],
+      checks: [],
+    });
+
+    receipt.started("bash", "c1", { command: "pnpm test" });
+    receipt.finished("c1", true);
+    expect(receipt.summary().verificationStatus).toBe("failed");
+
+    receipt.started("bash", "c2", { command: "pnpm test" });
+    receipt.finished("c2", false);
+    expect(receipt.summary().verificationStatus).toBe("verified");
+
+    receipt.started("edit", "e2", { path: file("app.ts") });
+    await writeFile(file("app.ts"), "export const a = 3;\n");
+    receipt.finished("e2", false);
+    expect(receipt.summary().verificationStatus).toBe("stale");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -104,4 +104,92 @@ describe("Rook completion guard", () => {
     newPrompt();
     expect(settle()).toMatchObject({ continue: true });
   });
+
+  it("nudges Build runs with unverified, stale, or failed edits and skips verified/blocked/no_edits", () => {
+    const makeReceipt = (
+      verificationStatus:
+        | "unverified"
+        | "stale"
+        | "failed"
+        | "verified"
+        | "blocked"
+        | "no_edits",
+    ) =>
+      ({
+        summary: () => ({
+          outcome: "finished",
+          verificationStatus,
+          editedFiles: verificationStatus === "no_edits" ? [] : ["src/a.ts"],
+          unattributedFiles: [],
+          checks:
+            verificationStatus === "failed"
+              ? [{ label: "pnpm test", status: "failed" }]
+              : [],
+          partial: false,
+        }),
+      }) as any;
+
+    const unverified = harness({
+      getChecklist: () => [],
+      getReceipt: () => makeReceipt("unverified"),
+      getRecipeHints: () => [
+        {
+          name: "typecheck",
+          program: "pnpm",
+          args: ["typecheck"],
+          command: "pnpm typecheck",
+        },
+      ],
+    });
+    const nudge = unverified.settle();
+    expect(nudge).toMatchObject({ continue: true });
+    expect(JSON.stringify(nudge)).toContain("pnpm typecheck");
+    expect(unverified.settle()).toBeUndefined();
+    expect(unverified.onIncomplete).toHaveBeenCalledWith(
+      "Stopped with unverified workspace edits (src/a.ts)",
+    );
+
+    expect(
+      harness({
+        getChecklist: () => [],
+        getReceipt: () => makeReceipt("stale"),
+      }).settle(),
+    ).toMatchObject({ continue: true });
+
+    expect(
+      harness({
+        getChecklist: () => [],
+        getReceipt: () => makeReceipt("failed"),
+      }).settle(),
+    ).toMatchObject({ continue: true });
+
+    expect(
+      harness({
+        getChecklist: () => [],
+        getReceipt: () => makeReceipt("verified"),
+      }).settle(),
+    ).toBeUndefined();
+
+    expect(
+      harness({
+        getChecklist: () => [],
+        getReceipt: () => makeReceipt("blocked"),
+      }).settle(),
+    ).toBeUndefined();
+
+    expect(
+      harness({
+        getChecklist: () => [],
+        getReceipt: () => makeReceipt("no_edits"),
+      }).settle(),
+    ).toBeUndefined();
+
+    expect(
+      harness({
+        getChecklist: () => [],
+        verifyBeforeSettle: false,
+        getReceipt: () => makeReceipt("unverified"),
+      }).settle(),
+    ).toBeUndefined();
+  });
 });

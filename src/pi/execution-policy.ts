@@ -5,6 +5,7 @@ import type {
   InlineExtension,
 } from "@earendil-works/pi-coding-agent";
 import type { PermissionMode } from "./agent-gateway.js";
+import type { ProjectRecipeHint } from "../repo/project-recipes.js";
 
 export interface ExecutionPolicyConfig {
   minimizeToolCalls: boolean;
@@ -14,6 +15,7 @@ export interface ExecutionPolicyConfig {
   testingStrategy: "change-impact" | "focused";
   runFullSuiteByDefault: boolean;
   escalateOnUncertainty: boolean;
+  verifyBeforeSettle: boolean;
 }
 
 const DEFAULT_CONFIG: ExecutionPolicyConfig = {
@@ -24,6 +26,7 @@ const DEFAULT_CONFIG: ExecutionPolicyConfig = {
   testingStrategy: "focused",
   runFullSuiteByDefault: false,
   escalateOnUncertainty: true,
+  verifyBeforeSettle: true,
 };
 
 export async function loadExecutionPolicyConfig(
@@ -86,6 +89,11 @@ export async function loadExecutionPolicyConfig(
       "escalate_on_uncertainty",
       DEFAULT_CONFIG.escalateOnUncertainty,
     ),
+    verifyBeforeSettle: booleanOption(
+      testing,
+      "verify_before_settle",
+      DEFAULT_CONFIG.verifyBeforeSettle,
+    ),
   };
 }
 
@@ -118,6 +126,18 @@ AUTHORITATIVE ROOK MODE: PLAN (READ-ONLY).
 
 export interface ExecutionPolicyExtensionOptions {
   skillsDisabled?: boolean;
+  projectRecipes?: readonly ProjectRecipeHint[];
+}
+
+function recipeGuidance(
+  recipes: readonly ProjectRecipeHint[] | undefined,
+): string {
+  if (!recipes?.length) return "";
+  const formatted = recipes
+    .slice(0, 8)
+    .map((recipe) => `${recipe.name} (${recipe.command})`)
+    .join(", ");
+  return `\nProject verification recipes (.laplace/recipes.toml): ${formatted}. Prefer these exact commands for verification when relevant.\n`;
 }
 
 function skillsGuidance(
@@ -145,6 +165,7 @@ export function createExecutionPolicyExtension(
   options: ExecutionPolicyExtensionOptions = {},
 ): InlineExtension {
   const skillsDisabled = Boolean(options.skillsDisabled);
+  const recipesPrompt = recipeGuidance(options.projectRecipes);
   return {
     name: "rook-execution-policy",
     factory(pi: ExtensionAPI) {
@@ -158,7 +179,7 @@ export function createExecutionPolicyExtension(
           ),
         ];
         return {
-          systemPrompt: `${event.systemPrompt}\n\n${QUALITY_GUIDANCE(config)}\n${skillsGuidance(installedSkills, skillsDisabled)}\n${modeGuidance(mode)}Current Rook mode: ${mode}.`,
+          systemPrompt: `${event.systemPrompt}\n\n${QUALITY_GUIDANCE(config)}${recipesPrompt}\n${skillsGuidance(installedSkills, skillsDisabled)}\n${modeGuidance(mode)}Current Rook mode: ${mode}.`,
         };
       });
     },

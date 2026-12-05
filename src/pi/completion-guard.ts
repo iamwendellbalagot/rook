@@ -2,11 +2,13 @@ import type {
   ExtensionAPI,
   InlineExtension,
 } from "@earendil-works/pi-coding-agent";
+import type { ProjectRecipeHint } from "../repo/project-recipes.js";
 import type { PermissionMode } from "./agent-gateway.js";
 import {
   TASK_CHECKLIST_TOOL_NAME,
   type TaskChecklistItem,
 } from "./task-checklist.js";
+import type { TaskReceipt } from "./task-receipt.js";
 import type { DurableTaskState } from "./task-state.js";
 
 export const COMPLETION_GUARD_TYPE = "rook-completion-guard";
@@ -16,10 +18,13 @@ export interface CompletionGuardOptions {
   getMode: () => PermissionMode;
   getChecklist: () => TaskChecklistItem[];
   getTask: () => DurableTaskState;
+  getReceipt?: () => TaskReceipt | undefined;
+  verifyBeforeSettle?: boolean;
+  getRecipeHints?: () => readonly ProjectRecipeHint[];
   onIncomplete: (notice: string) => void;
 }
 
-/** Keeps a Build run going while checklist or task-state items remain, bounded by a cap and a progress check. */
+/** Keeps a Build run going while checklist, task-state, or unverified-edit items remain, bounded by a cap and a progress check. */
 export function createCompletionGuardExtension(
   options: CompletionGuardOptions,
 ): InlineExtension {
@@ -54,23 +59,82 @@ export function createCompletionGuardExtension(
             .map((item) => item.title),
           ...(task.status === "active" ? task.remaining : []),
         ];
-        if (!remaining.length) return;
         const stalled =
           continuations > 0 && toolStarts === toolStartsAtLastNudge;
-        if (continuations >= MAX_CONTINUATIONS || stalled) {
-          options.onIncomplete(
-            `Stopped with unfinished items: ${remaining.join("; ")}`,
-          );
+
+        if (remaining.length) {
+          if (continuations >= MAX_CONTINUATIONS || stalled) {
+            options.onIncomplete(
+              `Stopped with unfinished items: ${remaining.join("; ")}`,
+            );
+            return;
+          }
+          continuations++;
+          toolStartsAtLastNudge = toolStarts;
+          return {
+            entries: [
+              {
+                type: "custom_message",
+                customType: COMPLETION_GUARD_TYPE,
+                content: `Unfinished items remain:\n${remaining.map((item) => `- ${item}`).join("\n")}\nContinue with the next incomplete item now. If an item is already done, update rook_todo or rook_task to completed. If genuinely blocked or user input is required, record the blocker with rook_task, set status to paused, and explain what is needed.`,
+                display: false,
+              },
+            ],
+            continue: true,
+          };
+        }
+
+        if (options.verifyBeforeSettle === false) return;
+        const summary = options.getReceipt?.()?.summary();
+        if (
+          !summary ||
+          (summary.verificationStatus !== "unverified" &&
+            summary.verificationStatus !== "stale" &&
+            summary.verificationStatus !== "failed")
+        ) {
           return;
         }
+
+        const edited = [...summary.editedFiles, ...summary.unattributedFiles]
+          .slice(0, 6)
+          .join(", ");
+        const failedLabels = summary.checks
+          .filter((c) => c.status === "failed" || c.status === "incomplete")
+          .map((c) => c.label);
+        const incompleteReason =
+          summary.verificationStatus === "failed"
+            ? `Stopped with failing checks: ${failedLabels.join(", ") || "check failed"}`
+            : summary.verificationStatus === "stale"
+              ? `Stopped with stale checks after later edits (${edited || "workspace modified"})`
+              : `Stopped with unverified workspace edits (${edited || "workspace modified"})`;
+
+        if (continuations >= MAX_CONTINUATIONS || stalled) {
+          options.onIncomplete(incompleteReason);
+          return;
+        }
+
         continuations++;
         toolStartsAtLastNudge = toolStarts;
+        const recipes = options.getRecipeHints?.() ?? [];
+        const recipeHint = recipes.length
+          ? `\nProject verification recipes (.laplace/recipes.toml): ${recipes
+              .slice(0, 6)
+              .map((r) => `${r.name}: \`${r.command}\``)
+              .join("; ")}.`
+          : "";
+        const issue =
+          summary.verificationStatus === "failed"
+            ? `Verification check failed (${failedLabels.join(", ") || "see output"}). Fix the failure and rerun verification before finishing.`
+            : summary.verificationStatus === "stale"
+              ? `Earlier verification checks are stale because files changed afterward (${edited || "workspace modified"}). Rerun focused verification checks now.`
+              : `Workspace files were modified (${edited || "workspace modified"}) without any recognized verification check run. Run a focused check (typecheck/lint/test) now to verify your changes.`;
+
         return {
           entries: [
             {
               type: "custom_message",
               customType: COMPLETION_GUARD_TYPE,
-              content: `Unfinished items remain:\n${remaining.map((item) => `- ${item}`).join("\n")}\nContinue with the next incomplete item now. If an item is already done, update rook_todo or rook_task to completed. If genuinely blocked or user input is required, record the blocker with rook_task, set status to paused, and explain what is needed.`,
+              content: `${issue}${recipeHint}\nIf verification cannot be run (for example, approval was denied or external setup is missing), record the blocker with rook_task, set status to paused, and report what could not be verified.`,
               display: false,
             },
           ],

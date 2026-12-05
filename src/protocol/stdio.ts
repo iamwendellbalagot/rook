@@ -43,6 +43,7 @@ const READ_ONLY_TOOLS = [
   "rook_code",
   "rook_todo",
   "rook_history",
+  "rook_agent",
 ];
 
 type JsonObject = Record<string, unknown>;
@@ -436,7 +437,14 @@ export async function runStdioProtocol(
               // ask processes stay read-only apart from approved MCP calls; build processes pin BUILD_TOOLS.
               ...(processMode === "build"
                 ? { allowedTools: [...BUILD_TOOLS] }
-                : { readOnlyTools: READ_ONLY_TOOLS }),
+                : {
+                    readOnlyTools:
+                      options.isolatedReview === true
+                        ? READ_ONLY_TOOLS.filter(
+                            (tool) => tool !== "rook_agent",
+                          )
+                        : READ_ONLY_TOOLS,
+                  }),
               mcpAccess: options.isolatedReview !== true,
               mcpHost: {
                 prompt: requestAuthPrompt,
@@ -497,7 +505,10 @@ export async function runStdioProtocol(
                   autoApprove: gateway.getAutoApprove?.() ?? false,
                 }
               : {
-                  immutableReadOnlyTools: [...READ_ONLY_TOOLS],
+                  immutableReadOnlyTools:
+                    options.isolatedReview === true
+                      ? READ_ONLY_TOOLS.filter((tool) => tool !== "rook_agent")
+                      : [...READ_ONLY_TOOLS],
                   buildSessions: false,
                 }),
             steering: true,
@@ -843,7 +854,10 @@ export async function runStdioProtocol(
         case "permissions/set_auto_approve": {
           const current = requireSession();
           if (processMode !== "build")
-            throw new RpcError(-32011, "Auto-approve is only supported in build mode.");
+            throw new RpcError(
+              -32011,
+              "Auto-approve is only supported in build mode.",
+            );
           if (typeof params.enabled !== "boolean")
             throw new RpcError(-32602, "enabled must be a boolean.");
           current.setAutoApprove?.(params.enabled);
@@ -915,7 +929,9 @@ export async function runStdioProtocol(
         }
         case "session/prompt": {
           const current = requireSession();
-          const disposition = params.disposition as PromptDisposition | undefined;
+          const disposition = params.disposition as
+            | PromptDisposition
+            | undefined;
           if (
             disposition !== undefined &&
             disposition !== "normal" &&
@@ -984,8 +1000,11 @@ export async function runStdioProtocol(
               -32602,
               "Context exceeds the protocol size limit.",
             );
-          const effectiveDisposition: PromptDisposition = disposition ?? "normal";
-          const runId = isSteerOrFollowUp ? activeRunId! : `run-${++runSequence}`;
+          const effectiveDisposition: PromptDisposition =
+            disposition ?? "normal";
+          const runId = isSteerOrFollowUp
+            ? activeRunId!
+            : `run-${++runSequence}`;
           if (!isSteerOrFollowUp) {
             activeRunId = runId;
             eventSequence = 0;

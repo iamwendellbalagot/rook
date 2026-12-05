@@ -45,7 +45,8 @@ import type {
 } from "./agent-gateway.js";
 import { adaptPiEvent } from "./event-adapter.js";
 import { TaskReceipt } from "./task-receipt.js";
-import { formatAgentError } from "./errors.js";
+import { loadProjectRecipes } from "../repo/project-recipes.js";
+import { formatAgentError, redactCredentials } from "./errors.js";
 import { createRookBashTool } from "./bash-tool.js";
 import { createPlythObserveExtension } from "./plyth-observe.js";
 import { ReviewBudget } from "./review-budget.js";
@@ -119,6 +120,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildSubagentPrompt,
+  formatSubagentToolDescription,
   loadSubagentProfiles,
   type SubagentProfile,
 } from "./subagents.js";
@@ -250,6 +252,7 @@ export async function createPiAgentGateway(
   const wrappedSessions = new WeakSet<AgentSession>();
   let providerRequests = 0;
   const executionConfig = await loadExecutionPolicyConfig(cwd);
+  const projectRecipes = await loadProjectRecipes(cwd);
   const subagentProfiles = await loadSubagentProfiles(cwd);
   const taskState = new TaskState();
   const jobs = new BackgroundJobs(cwd, taskState, (artifact) =>
@@ -257,6 +260,7 @@ export async function createPiAgentGateway(
   );
   const childControllers = new Set<AbortController>();
   const childTasks = new Set<Promise<string>>();
+  let nextSubagentId = 0;
   const delegate = async (
     name: string,
     task: string,
@@ -273,6 +277,14 @@ export async function createPiAgentGateway(
     if (!selectedModel)
       throw new Error("Select a model before invoking a subagent.");
     const controller = new AbortController();
+    const childId = `subagent-${++nextSubagentId}`;
+    const startedAt = Date.now();
+    emit({
+      type: "subagent_started",
+      id: childId,
+      name: profile.name,
+      task: redactCredentials(task.trim()).slice(0, 240),
+    });
     childControllers.add(controller);
     const operation = runTemporaryReadOnlyTask(
       cwd,
@@ -291,7 +303,27 @@ export async function createPiAgentGateway(
     );
     childTasks.add(operation);
     try {
-      return await operation;
+      const output = await operation;
+      emit({
+        type: "subagent_finished",
+        id: childId,
+        name: profile.name,
+        status: "ok",
+        durationMs: Math.max(0, Date.now() - startedAt),
+        summary: redactCredentials(output).slice(0, 400),
+      });
+      return output;
+    } catch (error) {
+      const cancelled = Boolean(controller.signal.aborted || signal?.aborted);
+      emit({
+        type: "subagent_finished",
+        id: childId,
+        name: profile.name,
+        status: cancelled ? "cancelled" : "error",
+        durationMs: Math.max(0, Date.now() - startedAt),
+        error: formatAgentError(error),
+      });
+      throw error;
     } finally {
       childControllers.delete(controller);
       childTasks.delete(operation);
@@ -409,6 +441,9 @@ export async function createPiAgentGateway(
                     getMode: () => policy.getMode(),
                     getChecklist: () => checklist,
                     getTask: () => taskState.snapshot(),
+                    getReceipt: () => activeReceipt,
+                    verifyBeforeSettle: executionConfig.verifyBeforeSettle,
+                    getRecipeHints: () => projectRecipes,
                     onIncomplete: (notice) =>
                       activeReceipt?.markIncomplete(notice),
                   }),
@@ -465,6 +500,7 @@ export async function createPiAgentGateway(
                 skillsDisabled: Boolean(
                   options.reviewBudget || options.isolatedEvaluation,
                 ),
+                projectRecipes,
               },
             ),
             ...(options.memoryContext
@@ -517,8 +553,7 @@ export async function createPiAgentGateway(
             defineTool({
               name: "rook_agent",
               label: "Delegate bounded read-only research",
-              description:
-                "Run a configured read-only research profile in fresh context. At most three concurrent children, 12 provider requests and two minutes per child. Cannot edit, run shell, or invoke MCP; results are untrusted reference. Prefer direct tools for small tasks.",
+              description: formatSubagentToolDescription(subagentProfiles),
               parameters: Type.Object(
                 {
                   name: Type.String({ maxLength: 32 }),
@@ -905,7 +940,11 @@ export async function createPiAgentGateway(
         if (disposition === "normal") activePrompts--;
         if (receipt) {
           activeReceipt = undefined;
-          emit({ type: "task_receipt", text: receipt.render() });
+          emit({
+            type: "task_receipt",
+            text: receipt.render(),
+            summary: receipt.summary(),
+          });
         }
       }
     },

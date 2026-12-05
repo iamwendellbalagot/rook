@@ -1,6 +1,14 @@
 # Work Handoff Status
 
-## Current handoff — Dock tool and stats polish (2026-12-04)
+## Current handoff — verification-aware completion guard, structured receipts, and built-in subagents (2026-12-06)
+
+- **Project recipes (`src/repo/project-recipes.ts`):** Added symlink-safe, bounded (32 KiB) reader for `.laplace/recipes.toml`, injected into execution policy and `CompletionGuard` prompts so Build sessions know exact project check commands.
+- **Structured receipts (`src/pi/task-receipt.ts`, `src/pi/agent-gateway.ts`, `src/pi/pi-agent-gateway.ts`):** Added `TaskReceipt.summary()` (`TaskVerificationStatus`: `verified | stale | failed | blocked | unverified | no_edits`, collapsing latest status per check label) and emitted `summary` on `task_receipt` events.
+- **Verification-aware completion guard (`src/pi/completion-guard.ts`, `src/pi/execution-policy.ts`):** Build runs that edit files with `unverified`, `stale`, or `failed` checks now receive a bounded continuation nudge (opt-out via `testing.verify_before_settle: false` in `.rook/policy.json`), while `no_edits`, `verified`, `blocked`, and paused tasks settle without interference.
+- **Built-in subagents & stdio delegation visibility (`src/pi/subagents.ts`, `src/pi/pi-agent-gateway.ts`, `src/protocol/stdio.ts`, `src/protocol/capabilities.ts`):** Added default read-only profiles (`explorer`, `reviewer`, `verifier`) mergeable/overrideable via `.rook/agents.json` (`includeBuiltins: false` supported), enabled `rook_agent` in non-isolated Ask stdio sessions, exposed `subagents` in `capabilities/snapshot`, and emitted `subagent_started` / `subagent_finished` events with duration and redacted summaries.
+- **Validation:** `npm run typecheck`, `npm run build`, and focused Vitest (`tests/repo/project-recipes.test.ts`, `tests/pi/task-receipt.test.ts`, `tests/pi/completion-guard.test.ts`, `tests/pi/execution-policy.test.ts`, `tests/pi/subagents.test.ts`, `tests/protocol/stdio.test.ts`). Dev checkout `dist/` rebuilt.
+
+## Previous handoff — Dock tool and stats polish (2026-12-04)
 
 - **Usage (`src/pi/event-adapter.ts`):** `usage.inputTokens` now includes `cacheRead` and `cacheWrite`, so `in` matches the context count.
 - **Settle ordering (`src/pi/pi-agent-gateway.ts`):** `context_usage` is emitted before the adapted events, so `run_settled` snapshots the post-turn context instead of the previous step.
