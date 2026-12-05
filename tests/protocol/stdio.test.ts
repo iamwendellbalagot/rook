@@ -595,6 +595,50 @@ describe("Rook stdio protocol v1", () => {
     await h.task;
   });
 
+  it("acknowledges steering without settling the active run", async () => {
+    const fixture = createFixtureGateway("once", true);
+    let finishRun = () => {};
+    vi.mocked(fixture.gateway.send).mockImplementation(
+      async (_prompt, disposition) => {
+        if (disposition === "steer") return;
+        await new Promise<void>((resolve) => {
+          finishRun = resolve;
+        });
+      },
+    );
+    const h = harness(vi.fn(async () => fixture.gateway));
+    h.send(rpc(1, "initialize", { protocolVersion: 1 }));
+    await h.next((message) => message.id === 1);
+    h.send(rpc(2, "session/new"));
+    await h.next((message) => message.id === 2);
+    h.send(rpc(3, "session/prompt", { text: "Long run" }));
+    await vi.waitFor(() =>
+      expect(fixture.gateway.send).toHaveBeenCalledOnce(),
+    );
+    h.send(
+      rpc(4, "session/prompt", {
+        text: "Also check tests",
+        disposition: "steer",
+      }),
+    );
+    expect((await h.next((message) => message.id === 4)).result).toMatchObject({
+      settled: false,
+      runId: "run-1",
+      disposition: "steer",
+    });
+    expect(fixture.gateway.send).toHaveBeenLastCalledWith(
+      expect.stringContaining("Also check tests"),
+      "steer",
+    );
+    finishRun();
+    expect((await h.next((message) => message.id === 3)).result).toMatchObject({
+      settled: true,
+      runId: "run-1",
+    });
+    h.input.close();
+    await h.task;
+  });
+
   it("denies a pending permission when the client disconnects", async () => {
     const fixture = createFixtureGateway("deny");
     const h = harness(vi.fn(async () => fixture.gateway));

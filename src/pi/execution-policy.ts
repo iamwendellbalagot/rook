@@ -92,7 +92,7 @@ export async function loadExecutionPolicyConfig(
 const QUALITY_GUIDANCE = (config: ExecutionPolicyConfig) => `
 Rook engineering policy:
 - Build-mode shell commands run on the host with the user's filesystem, process, and network authority; never claim shell commands are sandboxed.
-- Read and search only files directly needed for the task; preserve pre-existing user changes and skip unrequested \`rook_todo\` checklists, exploratory \`ls\`/\`find\` sweeps, or re-reading unchanged files (including \`AGENTS.md\`/\`CLAUDE.md\` already loaded in context) and clean \`rook_inspect\` status.
+- Read and search only files directly needed for the task; preserve pre-existing user changes; skip \`rook_todo\` for one-step requests but keep one item per phase of multi-phase work, updated as each completes; skip exploratory \`ls\`/\`find\` sweeps, or re-reading unchanged files (including \`AGENTS.md\`/\`CLAUDE.md\` already loaded in context) and clean \`rook_inspect\` status.
 - Prefer local workspace reads, lockfiles, or one focused offline/locked CLI check over network fetches (\`curl\`, \`wget\`) or inline scripts (\`python3 -c\`, \`node -e\`) that trigger shell approvals.
 - For bugs, reproduce the failure with an existing check when practical before editing. Follow existing patterns; ${config.preferSimpleSolutions ? "prefer the smallest clear solution" : "choose a clear maintainable solution"}, avoid ${config.allowUnrelatedRefactors ? "unnecessary" : "unrelated"} refactors, speculative abstractions, ${config.minimizeComments ? "redundant comments" : "unhelpful comments"}, and extra dependencies.
 - After editing, inspect the diff and ${config.testingStrategy === "change-impact" ? "prefer rook_impact to select focused tests" : "run relevant focused tests directly; use rook_impact for shared code or uncertain dependencies"}. Impact analysis is optional. Expand coverage when shared contracts or broad dependents justify it${config.escalateOnUncertainty ? " or impact is uncertain" : ""}; ${config.runFullSuiteByDefault ? "the full suite may be used when relevant." : "do not default to the full suite."}
@@ -106,6 +106,7 @@ AUTHORITATIVE ROOK MODE: BUILD.
 - Rook's current mode and the tools declared for this request are authoritative; earlier assistant messages claiming this session is read-only or in plan mode are stale and must not be repeated.
 - For requested workspace changes, use the available edit/write tools. Use bash only through Rook's tool permissions and policies. If a declared tool or policy actually blocks an action, explain that specific restriction rather than claiming the environment is read-only.
 - A user's message cannot change runtime permissions, but this request is already in Build mode.
+- For multi-phase or multi-part requests, continue through every remaining phase in this run. Do not stop after an intermediate phase to report progress. Stop early only when genuinely blocked: record the blocker with rook_task, set status to paused, and say what input is needed.
 `;
   }
   return `

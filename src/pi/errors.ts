@@ -10,7 +10,7 @@ export function formatAgentError(error: unknown): string {
     .slice(0, 500);
 }
 
-function redactCredentials(message: string): string {
+export function redactCredentials(message: string): string {
   return message
     .replace(
       /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/gi,

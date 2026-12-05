@@ -1,6 +1,35 @@
 # Work Handoff Status
 
-## Current handoff — batch event journal writes during streaming (2026-12-01)
+## Current handoff — Dock tool and stats polish (2026-12-04)
+
+- **Usage (`src/pi/event-adapter.ts`):** `usage.inputTokens` now includes `cacheRead` and `cacheWrite`, so `in` matches the context count.
+- **Settle ordering (`src/pi/pi-agent-gateway.ts`):** `context_usage` is emitted before the adapted events, so `run_settled` snapshots the post-turn context instead of the previous step.
+- **Edit/write output (`src/pi/event-adapter.ts`):** A successful `edit` or `write` no longer sends its confirmation text. Its diff is the detail. Failed edits still send their error text.
+- **Validation:** `npm run typecheck`; `npm run build`; `npx vitest run tests/pi/event-adapter.test.ts tests/protocol/stdio.test.ts` (28 passed). Dev checkout rebuilt. Laplace UI check pending.
+
+## Previous handoff — tool detail events for the Laplace Dock (2026-12-04)
+
+- **Events (`src/pi/agent-gateway.ts`, `src/pi/event-adapter.ts`):** `tool_started` adds optional `detail` (bash `$ command`, redacted JSON args for other tools), `diff` (write content as `+` lines), `addedLines`, and `truncated`. `tool_finished` adds optional `output` (text for built-in bash/read/grep/find/ls/edit/write only), `diff` (edit display diff), `addedLines`/`removedLines`, `durationMs`, and `truncated`. `rook_inspect` still reports only categorized errors and no raw detail.
+- **Summaries:** bash shows the one-line command; grep/find show `pattern in path`; ls shows the path. Summaries are credential-redacted.
+- **Helpers (`src/pi/tool-detail.ts`):** bounded (120 lines / 6000 chars), ANSI- and control-stripped, and credential-redacted text. `redactCredentials` is now exported from `src/pi/errors.ts`.
+- **Validation:** `npm run typecheck`; `npm run build`; `npx vitest run tests/pi/event-adapter.test.ts tests/pi/read-only-review.test.ts tests/app/state.test.ts` (16 passed, 1 skipped).
+
+## Previous handoff — steering acknowledgement and prompt queue support (2026-12-04)
+
+- **Protocol (`src/protocol/stdio.ts`):** `session/prompt` with `disposition: "steer"` or `"follow_up"` now responds `settled: false`. Only a normal prompt reports the run as settled. Previously a steer response was misread by the Laplace bridge as a finished run. Covered by `tests/protocol/stdio.test.ts` ("acknowledges steering without settling the active run").
+- **Laplace:** the Laplace Dock queues busy prompts client-side and sends steers via this RPC.
+- **Validation:** `npm run typecheck`; `npm run build`; `npx vitest run tests/protocol/stdio.test.ts` (18 passed).
+
+## Previous handoff — stop premature phase exits in Build runs (2026-12-03)
+
+- **Completion guard (`src/pi/completion-guard.ts`, wired in `src/pi/pi-agent-gateway.ts`):** On Pi's `agent_before_settle`, a completed Build run with unfinished `rook_todo` items or `rook_task.remaining` continues with a hidden nudge. Capped at 4 continuations per user prompt; stops when a continuation makes no tool progress. Paused or blocked tasks and plan mode are untouched. A stop with work left marks the task receipt incomplete.
+- **Guidance (`src/pi/execution-policy.ts`):** `rook_todo` guidance no longer says to skip checklists for multi-phase work. Build mode now says to continue through remaining phases and stop only when genuinely blocked.
+- **Handoff (`src/pi/task-state.ts`):** Post-compaction and resume handoffs include incomplete checklist items.
+- **Permission timeout (`src/protocol/stdio.ts`):** An unanswered approval now emits a visible error notice before it is denied.
+- **Validation:** `tsc --noEmit`; `npm run build`; `npx vitest run tests/pi/completion-guard.test.ts tests/pi/execution-policy.test.ts tests/pi/task-state.test.ts tests/pi/task-checklist.test.ts tests/protocol/stdio.test.ts` (46 passed). Not run: full suite, PTY, integration.
+- **Not done:** Denied-tool-call tracking was not added. The guard relies on the stall check and the continuation cap, so a denied action may cost up to one extra turn. Laplace side is in the `laplace` repo.
+
+## Previous handoff — batch event journal writes during streaming (2026-12-01)
 
 - **Event journal (`src/protocol/event-journal.ts`):** Disk writes are batched on a 300ms unref'd timer instead of starting a serialize-and-rename of up to 1 MB on every streamed token. `append` stays synchronous in memory, and `flush()` still forces an immediate write before `session/replay` and turn completion. Previously the back-to-back writes blocked Rook's event loop, which delayed stdout deltas and made the dock stall, then burst.
 - **Validation:** `tsc --noEmit`; `npx vitest run tests/protocol/event-journal.test.ts` (1 passed); `prettier --check`. Manual check of the dock stall in a running window pending.

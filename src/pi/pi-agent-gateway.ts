@@ -19,6 +19,7 @@ import {
   TASK_STATE_SESSION_ENTRY,
 } from "./task-state.js";
 import { BackgroundJobs, createBackgroundJobTool } from "./background-jobs.js";
+import { createCompletionGuardExtension } from "./completion-guard.js";
 import type {
   AgentEvent,
   AgentGateway,
@@ -402,7 +403,16 @@ export async function createPiAgentGateway(
               : []),
             createToolPolicyExtension(policy, () => activeReceipt),
             ...(!options.isolatedEvaluation && !options.reviewBudget
-              ? [createTaskStateExtension(taskState)]
+              ? [
+                  createTaskStateExtension(taskState, () => checklist),
+                  createCompletionGuardExtension({
+                    getMode: () => policy.getMode(),
+                    getChecklist: () => checklist,
+                    getTask: () => taskState.snapshot(),
+                    onIncomplete: (notice) =>
+                      activeReceipt?.markIncomplete(notice),
+                  }),
+                ]
               : []),
             ...(options.reviewBudget ? [options.reviewBudget.extension()] : []),
             ...(!options.reviewBudget
@@ -734,7 +744,6 @@ export async function createPiAgentGateway(
           }
         }
       }
-      for (const mapped of adaptPiEvent(event)) emit(mapped);
       if (event.type === "compaction_start") {
         emit({ type: "compaction", phase: "start", reason: event.reason });
       } else if (event.type === "compaction_end") {
@@ -769,6 +778,8 @@ export async function createPiAgentGateway(
         }
         emit({ type: "context_usage", usage: currentContextUsage() });
       }
+      // Emit after context usage so run_settled snapshots the post-turn context.
+      for (const mapped of adaptPiEvent(event)) emit(mapped);
       if (
         event.type === "agent_settled" &&
         !event.aborted &&

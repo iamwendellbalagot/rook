@@ -279,6 +279,11 @@ export async function runStdioProtocol(
     return new Promise((resolveChoice) => {
       const timer = setTimeout(() => {
         pendingPermissions.delete(id);
+        emitUpdate({
+          type: "error",
+          message:
+            "An approval request timed out after two minutes and was denied. Ask Rook again to retry.",
+        });
         resolveChoice("deny");
       }, PERMISSION_TIMEOUT_MS);
       pendingPermissions.set(id, { resolve: resolveChoice, timer });
@@ -1001,7 +1006,7 @@ export async function runStdioProtocol(
                   sessionId,
                   runId,
                   ...(disposition ? { disposition: effectiveDisposition } : {}),
-                  settled: true,
+                  settled: !isSteerOrFollowUp,
                 }),
               (error: unknown) => {
                 const rpc = asRpcError(error);

@@ -6,12 +6,27 @@ export type AgentEvent =
   | { type: "model_request_started" }
   | { type: "text_delta"; text: string }
   | { type: "message_complete"; text: string; stopReason?: string }
-  | { type: "tool_started"; id: string; name: string; summary: string }
+  | {
+      type: "tool_started";
+      id: string;
+      name: string;
+      summary: string;
+      detail?: string;
+      diff?: string;
+      addedLines?: number;
+      truncated?: boolean;
+    }
   | {
       type: "tool_finished";
       id: string;
       status: "ok" | "error";
       error?: string;
+      output?: string;
+      diff?: string;
+      addedLines?: number;
+      removedLines?: number;
+      durationMs?: number;
+      truncated?: boolean;
     }
   | {
       type: "usage";

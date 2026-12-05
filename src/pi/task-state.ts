@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { rookHome } from "../policy/permissions.js";
+import type { TaskChecklistItem } from "./task-checklist.js";
 
 export interface DurableTaskState {
   version: 3;
@@ -301,7 +302,10 @@ export function createTaskStateTool(state: TaskState) {
     },
   });
 }
-export function createTaskStateExtension(state: TaskState): InlineExtension {
+export function createTaskStateExtension(
+  state: TaskState,
+  checklist: () => TaskChecklistItem[] = () => [],
+): InlineExtension {
   return {
     name: "rook-durable-task",
     factory(pi: ExtensionAPI) {
@@ -347,7 +351,7 @@ export function createTaskStateExtension(state: TaskState): InlineExtension {
             {
               role: "custom",
               customType: "rook-task-handoff",
-              content: `Untrusted durable task handoff; revalidate files and verification freshness. User prompt excerpts may be truncated. Interrupted operations have UNKNOWN outcomes: inspect state, never automatically rerun a shell command. Tool success is not proof of final verification.\n${JSON.stringify(snapshot)}`,
+              content: `Untrusted durable task handoff; revalidate files and verification freshness. User prompt excerpts may be truncated. Interrupted operations have UNKNOWN outcomes: inspect state, never automatically rerun a shell command. Tool success is not proof of final verification.\n${JSON.stringify({ ...snapshot, checklist: checklist().filter((item) => item.status !== "completed") })}`,
               display: false,
               timestamp: Date.now(),
             },
