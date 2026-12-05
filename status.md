@@ -1,6 +1,14 @@
 # Work Handoff Status
 
-## Current handoff — verification-aware completion guard, structured receipts, and built-in subagents (2026-12-06)
+## Current handoff — playbook-driven execution, pre-edit failure reproduction, and adversarial reviewer profile (2026-12-06)
+
+- **Engineering playbooks (`src/pi/playbooks.ts`, `src/pi/pi-agent-gateway.ts`, `src/protocol/stdio.ts`, `src/protocol/capabilities.ts`):** Added built-in `bug-fix`, `feature`, `refactor`, and `investigate` playbooks plus symlink-safe `.rook/playbooks/*.md` custom overrides (16 KiB/file, max 12). Registered `rook_playbook` in `BUILD_TOOLS` and non-isolated `READ_ONLY_TOOLS`; activating a playbook seeds its ordered steps directly into `rook_todo` so `CompletionGuard` enforces the workflow, and exposes `playbooks` in `capabilities/snapshot`.
+- **Cognitive policy & pause/pickup (`src/pi/execution-policy.ts`):** Updated engineering guidance to invoke `rook_playbook` for non-trivial work, fix root causes (not symptoms), test behavior rather than implementation, never weaken tests, and follow structured pause (`rook_task` `constraints`/`decisions`/`remaining`/`blockers` + `paused`) and resume (`rook_inspect` revalidation) routines.
+- **Pre-edit failure reproduction (`src/pi/task-receipt.ts`):** Added `reproducedFailure` to `TaskReceiptSummary`, set when a recognized check failed before the first successful edit/write and workspace edits followed.
+- **Adversarial interrogator profile (`src/pi/subagents.ts`):** Sharpened built-in `reviewer` into an evidence-only adversarial interrogator (discard style/speculative noise; cite contradicting `file:line` or failing checks consolidated by root cause).
+- **Validation:** `npm run typecheck`, `npm run build`, `git diff --check`, and focused Vitest (`tests/pi/playbooks.test.ts`, `tests/pi/task-receipt.test.ts`, `tests/pi/completion-guard.test.ts`, `tests/pi/execution-policy.test.ts`, `tests/pi/subagents.test.ts`, `tests/protocol/stdio.test.ts` — 6 files, 42 passed). Dev checkout `dist/` rebuilt.
+
+## Previous handoff — verification-aware completion guard, structured receipts, and built-in subagents (2026-12-06)
 
 - **Project recipes (`src/repo/project-recipes.ts`):** Added symlink-safe, bounded (32 KiB) reader for `.laplace/recipes.toml`, injected into execution policy and `CompletionGuard` prompts so Build sessions know exact project check commands.
 - **Structured receipts (`src/pi/task-receipt.ts`, `src/pi/agent-gateway.ts`, `src/pi/pi-agent-gateway.ts`):** Added `TaskReceipt.summary()` (`TaskVerificationStatus`: `verified | stale | failed | blocked | unverified | no_edits`, collapsing latest status per check label) and emitted `summary` on `task_receipt` events.

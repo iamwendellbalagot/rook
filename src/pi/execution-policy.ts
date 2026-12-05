@@ -5,6 +5,7 @@ import type {
   InlineExtension,
 } from "@earendil-works/pi-coding-agent";
 import type { PermissionMode } from "./agent-gateway.js";
+import type { RookPlaybook } from "./playbooks.js";
 import type { ProjectRecipeHint } from "../repo/project-recipes.js";
 
 export interface ExecutionPolicyConfig {
@@ -97,15 +98,25 @@ export async function loadExecutionPolicyConfig(
   };
 }
 
-const QUALITY_GUIDANCE = (config: ExecutionPolicyConfig) => `
+const QUALITY_GUIDANCE = (
+  config: ExecutionPolicyConfig,
+  playbooks?: readonly Pick<RookPlaybook, "name" | "description">[],
+) => {
+  const playbookNames = playbooks?.length
+    ? playbooks.map((p) => p.name).join(", ")
+    : "bug-fix, feature, refactor, investigate";
+  return `
 Rook engineering policy:
 - Build-mode shell commands run on the host with the user's filesystem, process, and network authority; never claim shell commands are sandboxed.
-- Read and search only files directly needed for the task; preserve pre-existing user changes; skip \`rook_todo\` for one-step requests but keep one item per phase of multi-phase work, updated as each completes; skip exploratory \`ls\`/\`find\` sweeps, or re-reading unchanged files (including \`AGENTS.md\`/\`CLAUDE.md\` already loaded in context) and clean \`rook_inspect\` status.
+- For non-trivial bug fixes, features, refactors, or investigations, call \`rook_playbook\` (${playbookNames}) before editing so its ordered steps seed \`rook_todo\` (skip for trivial 1-line edits or simple questions).
+- Read and search only files directly needed for the task; preserve pre-existing user changes; skip \`rook_todo\` for one-step requests unless seeded by a playbook, keeping one item updated as each phase completes; skip exploratory \`ls\`/\`find\` sweeps, or re-reading unchanged files (including \`AGENTS.md\`/\`CLAUDE.md\` already loaded in context) and clean \`rook_inspect\` status.
 - Prefer local workspace reads, lockfiles, or one focused offline/locked CLI check over network fetches (\`curl\`, \`wget\`) or inline scripts (\`python3 -c\`, \`node -e\`) that trigger shell approvals.
-- For bugs, reproduce the failure with an existing check when practical before editing. Follow existing patterns; ${config.preferSimpleSolutions ? "prefer the smallest clear solution" : "choose a clear maintainable solution"}, avoid ${config.allowUnrelatedRefactors ? "unnecessary" : "unrelated"} refactors, speculative abstractions, ${config.minimizeComments ? "redundant comments" : "unhelpful comments"}, and extra dependencies.
+- Fix root causes, not symptoms; reproduce the failure with an existing check when practical before editing; test behavior (not implementation details) and never weaken existing assertions to force a pass. Follow existing patterns; ${config.preferSimpleSolutions ? "prefer the smallest clear solution" : "choose a clear maintainable solution"}, avoid ${config.allowUnrelatedRefactors ? "unnecessary" : "unrelated"} refactors, speculative abstractions, ${config.minimizeComments ? "redundant comments" : "unhelpful comments"}, and extra dependencies.
 - After editing, inspect the diff and ${config.testingStrategy === "change-impact" ? "prefer rook_impact to select focused tests" : "run relevant focused tests directly; use rook_impact for shared code or uncertain dependencies"}. Impact analysis is optional. Expand coverage when shared contracts or broad dependents justify it${config.escalateOnUncertainty ? " or impact is uncertain" : ""}; ${config.runFullSuiteByDefault ? "the full suite may be used when relevant." : "do not default to the full suite."}
+- Pause safely & pick up cleanly: before stopping paused or blocked, record \`constraints\`, \`decisions\`, \`remaining\`, and \`blockers\` with \`rook_task\` and set status to \`paused\`. When picking up a prior or interrupted task, check \`rook_inspect\` status/diff before trusting saved assumptions.
 - ${config.minimizeToolCalls ? "Reuse unchanged reads/checks where practical, but rerun verification after final edits or external changes." : "Reuse completed reads and checks where practical."} Report checks actually run, failures, and missing verification honestly.
 `;
+};
 
 function modeGuidance(mode: PermissionMode): string {
   if (mode === "build") {
@@ -127,6 +138,7 @@ AUTHORITATIVE ROOK MODE: PLAN (READ-ONLY).
 export interface ExecutionPolicyExtensionOptions {
   skillsDisabled?: boolean;
   projectRecipes?: readonly ProjectRecipeHint[];
+  playbooks?: readonly Pick<RookPlaybook, "name" | "description">[];
 }
 
 function recipeGuidance(
@@ -179,7 +191,7 @@ export function createExecutionPolicyExtension(
           ),
         ];
         return {
-          systemPrompt: `${event.systemPrompt}\n\n${QUALITY_GUIDANCE(config)}${recipesPrompt}\n${skillsGuidance(installedSkills, skillsDisabled)}\n${modeGuidance(mode)}Current Rook mode: ${mode}.`,
+          systemPrompt: `${event.systemPrompt}\n\n${QUALITY_GUIDANCE(config, options.playbooks)}${recipesPrompt}\n${skillsGuidance(installedSkills, skillsDisabled)}\n${modeGuidance(mode)}Current Rook mode: ${mode}.`,
         };
       });
     },

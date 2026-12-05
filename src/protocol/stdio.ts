@@ -44,6 +44,7 @@ const READ_ONLY_TOOLS = [
   "rook_todo",
   "rook_history",
   "rook_agent",
+  "rook_playbook",
 ];
 
 type JsonObject = Record<string, unknown>;
@@ -441,7 +442,8 @@ export async function runStdioProtocol(
                     readOnlyTools:
                       options.isolatedReview === true
                         ? READ_ONLY_TOOLS.filter(
-                            (tool) => tool !== "rook_agent",
+                            (tool) =>
+                              tool !== "rook_agent" && tool !== "rook_playbook",
                           )
                         : READ_ONLY_TOOLS,
                   }),
@@ -507,7 +509,10 @@ export async function runStdioProtocol(
               : {
                   immutableReadOnlyTools:
                     options.isolatedReview === true
-                      ? READ_ONLY_TOOLS.filter((tool) => tool !== "rook_agent")
+                      ? READ_ONLY_TOOLS.filter(
+                          (tool) =>
+                            tool !== "rook_agent" && tool !== "rook_playbook",
+                        )
                       : [...READ_ONLY_TOOLS],
                   buildSessions: false,
                 }),

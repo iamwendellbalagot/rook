@@ -42,9 +42,9 @@ export const BUILTIN_SUBAGENT_PROFILES: readonly SubagentProfile[] = [
   {
     name: "reviewer",
     description:
-      "Independent read-only review for bugs, regressions, and contract mismatches.",
+      "Adversarial evidence-only review for proven bugs, broken invariants, and weakened tests.",
     instructions:
-      "Inspect changed code and its callers for concrete defects, broken contracts, edge cases, and missing companion updates. Cite exact file:line evidence and avoid style nitpicks.",
+      "Act as an adversarial interrogator trying to break the change: check boundary inputs, broken caller/callee contracts, missing companion updates, state/error handling gaps, and weakened test assertions. Discard style, formatting, and speculative complaints. Keep only proven defects citing exact contradicting file:line evidence or failing checks, consolidated by root cause.",
     tools: ["read", "rook_inspect", "rook_search", "rook_code"],
     source: "builtin",
   },

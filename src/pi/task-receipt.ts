@@ -23,6 +23,7 @@ export interface TaskReceiptCheckSummary {
 export interface TaskReceiptSummary {
   outcome: "finished" | "failed" | "cancelled";
   verificationStatus: TaskVerificationStatus;
+  reproducedFailure?: boolean;
   editedFiles: string[];
   unattributedFiles: string[];
   checks: TaskReceiptCheckSummary[];
@@ -46,6 +47,7 @@ type Check = {
   label: string;
   status: "blocked" | "started" | "passed" | "failed or incomplete";
   revision: number;
+  hadPriorEdit: boolean;
   sandboxUnavailable: boolean;
   fingerprint?: string;
 };
@@ -56,6 +58,7 @@ export class TaskReceipt {
   private readonly pendingEdits = new Map<string, string | undefined>();
   private readonly checks = new Map<string, Check>();
   private revision = 0;
+  private reproducedFailureObserved = false;
   private partial = false;
   private notice?: string;
   outcome: "finished" | "failed" | "cancelled" = "finished";
@@ -128,6 +131,9 @@ export class TaskReceipt {
         check.status === "started"
       ) {
         check.status = isError ? "failed or incomplete" : "passed";
+        if (isError && !check.hadPriorEdit && this.edits.size === 0) {
+          this.reproducedFailureObserved = true;
+        }
         const value = fingerprint(snapshot(this.cwd));
         if (value !== undefined) check.fingerprint = value;
       }
@@ -235,6 +241,9 @@ export class TaskReceipt {
     return {
       outcome: this.outcome,
       verificationStatus,
+      ...(hasEdits && this.reproducedFailureObserved
+        ? { reproducedFailure: true }
+        : {}),
       editedFiles,
       unattributedFiles: unattributedFiles.slice(0, MAX_ROWS),
       checks,
@@ -345,6 +354,7 @@ export class TaskReceipt {
         label: label + (prefix.length < subTrimmed.length ? " …" : ""),
         status,
         revision: this.revision,
+        hadPriorEdit: this.edits.size > 0,
         sandboxUnavailable,
       });
     }

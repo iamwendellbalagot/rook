@@ -124,6 +124,11 @@ import {
   loadSubagentProfiles,
   type SubagentProfile,
 } from "./subagents.js";
+import {
+  createPlaybookTool,
+  loadPlaybooks,
+  PLAYBOOK_TOOL_NAME,
+} from "./playbooks.js";
 
 const AVAILABLE_TOOLS = ["read", "find", "ls", "edit", "write", "bash"];
 const MCP_LOGIN_ID = "mcp";
@@ -138,6 +143,7 @@ const PLAN_TOOLS = [
   "rook_task",
   "rook_history",
   "rook_agent",
+  PLAYBOOK_TOOL_NAME,
   TASK_CHECKLIST_TOOL_NAME,
 ];
 export const BUILD_TOOLS = [
@@ -151,6 +157,7 @@ export const BUILD_TOOLS = [
   "rook_history",
   "rook_job",
   "rook_agent",
+  PLAYBOOK_TOOL_NAME,
   TASK_CHECKLIST_TOOL_NAME,
 ];
 
@@ -254,6 +261,7 @@ export async function createPiAgentGateway(
   const executionConfig = await loadExecutionPolicyConfig(cwd);
   const projectRecipes = await loadProjectRecipes(cwd);
   const subagentProfiles = await loadSubagentProfiles(cwd);
+  const playbooks = await loadPlaybooks(cwd);
   const taskState = new TaskState();
   const jobs = new BackgroundJobs(cwd, taskState, (artifact) =>
     policy.allowSessionArtifact(artifact),
@@ -501,6 +509,7 @@ export async function createPiAgentGateway(
                   options.reviewBudget || options.isolatedEvaluation,
                 ),
                 projectRecipes,
+                playbooks,
               },
             ),
             ...(options.memoryContext
@@ -544,9 +553,14 @@ export async function createPiAgentGateway(
                 "rook_history",
                 "rook_job",
                 "rook_agent",
+                PLAYBOOK_TOOL_NAME,
               ],
           customTools: [
             taskChecklistTool,
+            createPlaybookTool(
+              () => playbooks,
+              (tasks) => persistChecklist(tasks),
+            ),
             createTaskStateTool(taskState),
             createSessionHistoryTool(() => runtime.session.sessionManager),
             createBackgroundJobTool(jobs),

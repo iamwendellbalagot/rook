@@ -173,3 +173,52 @@ it("computes structured TaskReceiptSummary states accurately across edits, failu
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("sets reproducedFailure only when a check fails before any edit", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-receipt-repro-"));
+  try {
+    const cwd = await realpath(root);
+    const file = (name: string) => join(cwd, name);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd, stdio: "ignore" });
+    git("init");
+    await writeFile(file("app.ts"), "export const bug = true;\n");
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-m",
+      "Initial",
+    );
+
+    const reproduced = new TaskReceipt(cwd);
+    reproduced.started("bash", "pre-edit-fail", { command: "pnpm test" });
+    reproduced.finished("pre-edit-fail", true);
+    reproduced.started("edit", "e1", { path: file("app.ts") });
+    await writeFile(file("app.ts"), "export const bug = false;\n");
+    reproduced.finished("e1", false);
+    reproduced.started("bash", "post-edit-pass", { command: "pnpm test" });
+    reproduced.finished("post-edit-pass", false);
+    expect(reproduced.summary()).toMatchObject({
+      verificationStatus: "verified",
+      reproducedFailure: true,
+    });
+
+    const skippedRepro = new TaskReceipt(cwd);
+    skippedRepro.started("edit", "e2", { path: file("app.ts") });
+    await writeFile(file("app.ts"), "export const bug = 2;\n");
+    skippedRepro.finished("e2", false);
+    skippedRepro.started("bash", "post-edit-fail", { command: "pnpm test" });
+    skippedRepro.finished("post-edit-fail", true);
+    skippedRepro.started("bash", "post-edit-pass", { command: "pnpm test" });
+    skippedRepro.finished("post-edit-pass", false);
+    expect(skippedRepro.summary().reproducedFailure).toBeUndefined();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

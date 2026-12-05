@@ -14,6 +14,7 @@ import {
   workspaceEndpointFingerprint,
 } from "../pi/workspace-models.js";
 import { loadSubagentProfiles } from "../pi/subagents.js";
+import { loadPlaybooks } from "../pi/playbooks.js";
 
 const MAX_SKILL_INSPECT_BYTES = 64 * 1024;
 const SERVER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -67,6 +68,13 @@ export interface CapabilitySubagentSummary {
   tools: string[];
 }
 
+export interface CapabilityPlaybookSummary {
+  name: string;
+  description: string;
+  steps: string[];
+  source: "builtin" | "project";
+}
+
 export interface RookParityItem {
   id: string;
   feature: string;
@@ -86,6 +94,7 @@ export interface CapabilitiesSnapshot {
   mcpErrors: string[];
   workspaceProviders: CapabilityWorkspaceProviderSummary[];
   subagents?: CapabilitySubagentSummary[];
+  playbooks?: CapabilityPlaybookSummary[];
   parityInventory: RookParityItem[];
 }
 
@@ -509,6 +518,17 @@ export async function collectCapabilitiesSnapshot(
     )
     .catch(() => []);
 
+  const playbooks: CapabilityPlaybookSummary[] = await loadPlaybooks(cwd)
+    .then((items) =>
+      items.map((item) => ({
+        name: item.name,
+        description: item.description,
+        steps: [...item.steps],
+        source: item.source,
+      })),
+    )
+    .catch(() => []);
+
   return {
     runtimeSource: "rook_stdio",
     arbitraryMcpEnabled: options.arbitraryMcpEnabled === true,
@@ -520,6 +540,7 @@ export async function collectCapabilitiesSnapshot(
     mcpErrors,
     workspaceProviders,
     subagents,
+    playbooks,
     parityInventory: ROOK_PARITY_INVENTORY,
   };
 }
