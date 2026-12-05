@@ -406,6 +406,12 @@ async function runPrompt(
       state = reduceAppState(state, event);
       console.error(`\nrook: ${event.message}`);
     }
+    if (event.type === "interrogation_finished") {
+      stdout.write(`\n\n${event.report}\n`);
+      if (event.autoFixing) {
+        stdout.write("\nAuto-fixing blocking defects (1×)…\n");
+      }
+    }
   });
   try {
     await gateway.send(prompt);

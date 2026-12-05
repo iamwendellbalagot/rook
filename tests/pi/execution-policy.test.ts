@@ -18,6 +18,8 @@ import {
 } from "../../src/pi/execution-policy.js";
 import {
   createPlanInspectionTool,
+  inspectGitBranchAhead,
+  inspectGitCommit,
   inspectGitWorkspace,
   captureReviewBoundary,
   captureChangeReview,
@@ -454,5 +456,59 @@ describe("Rook execution policy", () => {
     expect(res.systemPrompt).toContain(
       "Project verification recipes (.laplace/recipes.toml): typecheck (pnpm typecheck)",
     );
+  });
+
+  it("inspects HEAD commit and branch-ahead diffs while filtering sensitive files", async () => {
+    const root = await tempRepo();
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "src", "main.ts"), "export const v = 1;\n");
+    await writeFile(join(root, ".env.local"), "SECRET=1\n");
+    execFileSync("git", ["add", "."], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "initial"], { cwd: root });
+    execFileSync("git", ["branch", "-M", "main"], { cwd: root });
+
+    const headOnly = inspectGitCommit(root);
+    expect(headOnly?.label).toContain("initial");
+    expect(headOnly?.changes).toContain("src/main.ts");
+    expect(headOnly?.changes).not.toContain("SECRET");
+    expect(inspectGitBranchAhead(root)).toBeNull();
+
+    execFileSync("git", ["checkout", "-qb", "feat/interrogate"], { cwd: root });
+    await writeFile(join(root, "src", "main.ts"), "export const v = 2;\n");
+    await writeFile(join(root, ".env.local"), "SECRET=2\n");
+    execFileSync("git", ["add", "."], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "update value"], { cwd: root });
+
+    const branch = inspectGitBranchAhead(root);
+    expect(branch?.label).toBe("feat/interrogate → main (1 commit)");
+    expect(branch?.changes).toContain("v = 2");
+    expect(branch?.changes).not.toContain("SECRET");
+  });
+
+  it("parses testing auto_interrogate, auto_fix_interrogation, and review_model policy options", async () => {
+    const root = await tempRepo();
+    const defaults = await loadExecutionPolicyConfig(root);
+    expect(defaults.autoInterrogate).toBe(true);
+    expect(defaults.autoFixInterrogation).toBe(true);
+    expect(defaults.reviewModel).toBeUndefined();
+
+    await mkdir(join(root, ".rook"));
+    await writeFile(
+      join(root, ".rook", "policy.json"),
+      JSON.stringify({
+        testing: {
+          auto_interrogate: false,
+          auto_fix_interrogation: false,
+          review_model: "anthropic/claude-sonnet-4",
+        },
+      }),
+    );
+    const parsed = await loadExecutionPolicyConfig(root);
+    expect(parsed.autoInterrogate).toBe(false);
+    expect(parsed.autoFixInterrogation).toBe(false);
+    expect(parsed.reviewModel).toEqual({
+      provider: "anthropic",
+      id: "claude-sonnet-4",
+    });
   });
 });

@@ -67,8 +67,12 @@ import {
   loadExecutionPolicyConfig,
 } from "./execution-policy.js";
 import {
+  changedRepoFiles,
   createPlanInspectionTool,
+  inspectGitBranchAhead,
+  inspectGitCommit,
   inspectGitWorkspace,
+  isSafeRepoPath,
   captureReviewBoundary,
   captureChangeReview,
   reviewWorkspaceRoot,
@@ -84,12 +88,19 @@ import {
 } from "../policy/tool-policy.js";
 import { WorkspaceModelConfiguration } from "./workspace-models.js";
 import {
+  buildAdversarialInterrogationPrompt,
+  buildInterrogationFixPrompt,
   buildReadOnlyReviewPrompt,
+  formatInterrogationTerminalReport,
+  parseInterrogationResponse,
   recentReviewTaskContext,
   renderPlythReviewReport,
   runReadOnlyReview,
+  shouldAutoFixInterrogation,
+  type InterrogationResult,
   type ReadOnlyReviewDiagnostics,
 } from "./read-only-review.js";
+import type { TaskReceiptSummary } from "./task-receipt.js";
 import {
   createMemoryContextExtension,
   type RetrievedMemoryContext,
@@ -223,6 +234,7 @@ export async function createPiAgentGateway(
     pilotRunGuard?: PilotRunGuard;
     isolatedEvaluation?: boolean;
     autoApprove?: boolean;
+    autoInterrogate?: boolean;
     onProviderRequest?: (count: number) => void;
   } = {},
 ): Promise<AgentGateway> {
@@ -868,6 +880,239 @@ export async function createPiAgentGateway(
     };
   }
 
+  const autoInterrogateEnabled =
+    options.autoInterrogate ??
+    (executionConfig.autoInterrogate &&
+      !options.isolatedEvaluation &&
+      !options.reviewBudget);
+
+  const resolveInterrogationModel = (): ModelInfo | undefined => {
+    const selected = runtime.session.model;
+    if (executionConfig.reviewModel) {
+      const configured = runtime.session.modelRuntime.getModel(
+        executionConfig.reviewModel.provider,
+        executionConfig.reviewModel.id,
+      );
+      if (configured) {
+        return {
+          provider: configured.provider,
+          id: configured.id,
+          name: configured.name,
+        };
+      }
+    }
+    return selected
+      ? {
+          provider: selected.provider,
+          id: selected.id,
+          name: selected.name,
+        }
+      : undefined;
+  };
+
+  const executeInterrogation = async (params: {
+    target: "working" | "commit" | "branch";
+    manual: boolean;
+    receipt?: TaskReceiptSummary;
+    attempt: number;
+  }): Promise<{
+    status: "ok" | "empty" | "error" | "cancelled";
+    parsed?: InterrogationResult;
+    report: string;
+  }> => {
+    const { target, manual, receipt, attempt } = params;
+    let scopeLabel =
+      target === "commit"
+        ? "HEAD commit"
+        : target === "branch"
+          ? "Branch ahead of base"
+          : manual
+            ? "Working tree"
+            : "Latest Build";
+    let changes = "";
+    try {
+      if (target === "working") {
+        const changed = changedRepoFiles(cwd).filter(isSafeRepoPath);
+        const receiptPaths = receipt
+          ? [...receipt.editedFiles, ...receipt.unattributedFiles].filter(
+              (path) => changed.includes(path),
+            )
+          : [];
+        const scoped = receiptPaths.length > 0 ? receiptPaths : changed;
+        if (scoped.length > 0) {
+          changes = inspectGitWorkspace(cwd, scoped);
+        } else if (manual) {
+          const commit = inspectGitCommit(cwd);
+          if (commit) {
+            scopeLabel = commit.label;
+            changes = commit.changes;
+          }
+        }
+      } else if (target === "commit") {
+        const commit = inspectGitCommit(cwd);
+        if (commit) {
+          scopeLabel = commit.label;
+          changes = commit.changes;
+        }
+      } else {
+        const branch = inspectGitBranchAhead(cwd);
+        if (branch) {
+          scopeLabel = branch.label;
+          changes = branch.changes;
+        }
+      }
+    } catch {
+      const report =
+        "[INTERROGATE // NO CHANGES] Git inspection is unavailable outside a Git repository.";
+      if (manual) {
+        emit({
+          type: "interrogation_finished",
+          scopeLabel,
+          attempt,
+          status: "empty",
+          report,
+        });
+      }
+      return { status: "empty", report };
+    }
+
+    if (!changes.trim()) {
+      const report =
+        target === "branch"
+          ? "[INTERROGATE // NO CHANGES] No commits on current branch ahead of base branch."
+          : target === "commit"
+            ? "[INTERROGATE // NO CHANGES] No HEAD commit diff to interrogate."
+            : "[INTERROGATE // NO CHANGES] No uncommitted changes to interrogate.";
+      if (manual) {
+        emit({
+          type: "interrogation_finished",
+          scopeLabel,
+          attempt,
+          status: "empty",
+          report,
+        });
+      }
+      return { status: "empty", report };
+    }
+
+    const reviewerModel = resolveInterrogationModel();
+    if (!reviewerModel) {
+      const report =
+        "[INTERROGATE // ERROR] Select a model before running interrogation.";
+      emit({
+        type: "interrogation_finished",
+        scopeLabel,
+        attempt,
+        status: "error",
+        report,
+      });
+      return { status: "error", report };
+    }
+    if (activeReview) {
+      const report =
+        "[INTERROGATE // ERROR] A read-only review is already running.";
+      emit({
+        type: "interrogation_finished",
+        scopeLabel,
+        attempt,
+        status: "error",
+        report,
+      });
+      return { status: "error", report };
+    }
+
+    const reviewState: {
+      controller: AbortController;
+      reviewer?: AgentGateway;
+      invalidated?: string;
+    } = { controller: new AbortController() };
+    activeReview = reviewState;
+    emit({ type: "interrogation_started", scopeLabel, attempt });
+    try {
+      const signal = AbortSignal.any([
+        reviewState.controller.signal,
+        AbortSignal.timeout(120_000),
+      ]);
+      const promptText = buildAdversarialInterrogationPrompt({
+        scopeLabel,
+        changes,
+        taskContext: recentReviewTaskContext(getSessionHistory()),
+        ...(receipt ? { receipt } : {}),
+      });
+      const raw = await runTemporaryReadOnlyTask(
+        cwd,
+        reviewerModel,
+        promptText,
+        {
+          tools: [
+            "read",
+            "find",
+            "ls",
+            "rook_inspect",
+            "rook_search",
+            "rook_map",
+            "rook_code",
+          ],
+          maxProviderRequests: 12,
+          maxOutputTokensPerResponse: 4000,
+          signal,
+          onGateway: (gw) => {
+            reviewState.reviewer = gw;
+          },
+        },
+      );
+      if (reviewState.controller.signal.aborted) {
+        const report = "[INTERROGATE // CANCELLED] Interrogation cancelled.";
+        emit({
+          type: "interrogation_finished",
+          scopeLabel,
+          attempt,
+          status: "cancelled",
+          report,
+        });
+        return { status: "cancelled", report };
+      }
+      const parsed = parseInterrogationResponse(
+        raw,
+        scopeLabel,
+        reviewerModel.name,
+      );
+      const autoFixing =
+        !manual &&
+        shouldAutoFixInterrogation(
+          parsed,
+          attempt,
+          executionConfig.autoFixInterrogation,
+        );
+      const report = formatInterrogationTerminalReport(parsed, attempt);
+      emit({
+        type: "interrogation_finished",
+        scopeLabel,
+        attempt,
+        status: "ok",
+        verdict: parsed.verdict,
+        report,
+        autoFixing,
+      });
+      return { status: "ok", parsed, report };
+    } catch (error) {
+      const cancelled = reviewState.controller.signal.aborted;
+      const report = cancelled
+        ? "[INTERROGATE // CANCELLED] Interrogation cancelled."
+        : `[INTERROGATE // ERROR] ${formatAgentError(error)}`;
+      emit({
+        type: "interrogation_finished",
+        scopeLabel,
+        attempt,
+        status: cancelled ? "cancelled" : "error",
+        report,
+      });
+      return { status: cancelled ? "cancelled" : "error", report };
+    } finally {
+      if (activeReview === reviewState) activeReview = undefined;
+    }
+  };
+
   let activePrompts = 0;
   const isGatewayRunning = (): boolean =>
     activePrompts > 0 || !runtime.session.isIdle;
@@ -920,46 +1165,126 @@ export async function createPiAgentGateway(
       if (receipt) activeReceipt = receipt;
       if (disposition === "normal") activePrompts++;
       try {
-        if (disposition === "normal") {
-          if (
-            checklist.length > 0 &&
-            checklist.every((task) => task.status === "completed")
-          ) {
-            persistChecklist([]);
+        let settledSummary: TaskReceiptSummary | undefined;
+        let settledIncomplete = false;
+        try {
+          if (disposition === "normal") {
+            if (
+              checklist.length > 0 &&
+              checklist.every((task) => task.status === "completed")
+            ) {
+              persistChecklist([]);
+            }
+            await runtime.session.prompt(prompt, {
+              streamingBehavior: "followUp",
+            });
+          } else if (disposition === "steer") {
+            if (!runtime.session.isStreaming)
+              throw new Error(
+                "Steering is only available while Rook is responding.",
+              );
+            await runtime.session.steer(prompt);
+          } else {
+            if (!runtime.session.isStreaming)
+              throw new Error(
+                "Follow-up is only available while Rook is responding.",
+              );
+            await runtime.session.followUp(prompt);
           }
-          await runtime.session.prompt(prompt, {
-            streamingBehavior: "followUp",
+        } catch (error) {
+          const message = formatAgentError(error);
+          if (receipt && receipt.outcome !== "cancelled") {
+            receipt.outcome = "failed";
+          }
+          if (disposition === "normal") emit({ type: "error", message });
+          throw new Error(message);
+        } finally {
+          if (receipt) {
+            settledIncomplete = receipt.isIncomplete;
+            settledSummary = receipt.summary();
+            activeReceipt = undefined;
+            emit({
+              type: "task_receipt",
+              text: receipt.render(),
+              summary: settledSummary,
+            });
+          }
+        }
+
+        const hasEdits =
+          settledSummary &&
+          (settledSummary.editedFiles.length > 0 ||
+            settledSummary.unattributedFiles.length > 0);
+        if (
+          autoInterrogateEnabled &&
+          disposition === "normal" &&
+          settledSummary &&
+          settledSummary.outcome === "finished" &&
+          settledSummary.verificationStatus !== "no_edits" &&
+          !settledIncomplete &&
+          hasEdits
+        ) {
+          const firstPass = await executeInterrogation({
+            target: "working",
+            manual: false,
+            receipt: settledSummary,
+            attempt: 0,
           });
-        } else if (disposition === "steer") {
-          if (!runtime.session.isStreaming)
-            throw new Error(
-              "Steering is only available while Rook is responding.",
-            );
-          await runtime.session.steer(prompt);
-        } else {
-          if (!runtime.session.isStreaming)
-            throw new Error(
-              "Follow-up is only available while Rook is responding.",
-            );
-          await runtime.session.followUp(prompt);
+          if (
+            firstPass.status === "ok" &&
+            firstPass.parsed &&
+            shouldAutoFixInterrogation(
+              firstPass.parsed,
+              0,
+              executionConfig.autoFixInterrogation,
+            )
+          ) {
+            const fixReceipt = new TaskReceipt(cwd);
+            activeReceipt = fixReceipt;
+            let fixSummary: TaskReceiptSummary | undefined;
+            let fixIncomplete = false;
+            try {
+              await runtime.session.prompt(
+                buildInterrogationFixPrompt(firstPass.parsed),
+                { streamingBehavior: "followUp" },
+              );
+            } catch (fixError) {
+              if (fixReceipt.outcome !== "cancelled") {
+                fixReceipt.outcome = "failed";
+              }
+              emit({ type: "error", message: formatAgentError(fixError) });
+            } finally {
+              fixIncomplete = fixReceipt.isIncomplete;
+              fixSummary = fixReceipt.summary();
+              activeReceipt = undefined;
+              emit({
+                type: "task_receipt",
+                text: fixReceipt.render(),
+                summary: fixSummary,
+              });
+            }
+            const fixHasEdits =
+              fixSummary &&
+              (fixSummary.editedFiles.length > 0 ||
+                fixSummary.unattributedFiles.length > 0);
+            if (
+              fixSummary &&
+              fixSummary.outcome === "finished" &&
+              fixSummary.verificationStatus !== "no_edits" &&
+              !fixIncomplete &&
+              fixHasEdits
+            ) {
+              await executeInterrogation({
+                target: "working",
+                manual: false,
+                receipt: fixSummary,
+                attempt: 1,
+              });
+            }
+          }
         }
-      } catch (error) {
-        const message = formatAgentError(error);
-        if (receipt && receipt.outcome !== "cancelled") {
-          receipt.outcome = "failed";
-        }
-        if (disposition === "normal") emit({ type: "error", message });
-        throw new Error(message);
       } finally {
         if (disposition === "normal") activePrompts--;
-        if (receipt) {
-          activeReceipt = undefined;
-          emit({
-            type: "task_receipt",
-            text: receipt.render(),
-            summary: receipt.summary(),
-          });
-        }
       }
     },
     async cancel() {
@@ -1157,6 +1482,22 @@ export async function createPiAgentGateway(
       } finally {
         policy.finish(id);
       }
+    },
+    async interrogateChanges(options = {}) {
+      const inspectionId = "interrogate-git-inspection";
+      const inspection = await policy.check(
+        "rook_inspect",
+        { action: "diff" },
+        inspectionId,
+      );
+      if (!inspection.allowed) throw new Error(inspection.reason);
+      policy.finish(inspectionId);
+      const outcome = await executeInterrogation({
+        target: options.target ?? "working",
+        manual: true,
+        attempt: 0,
+      });
+      return outcome.report;
     },
     async reviewGitChanges(options = {}) {
       const inspectionId = "review-git-inspection";
@@ -1649,6 +1990,7 @@ async function runTemporaryReadOnlyTask(
   try {
     reviewer = await createPiAgentGateway(cwd, {
       sessionDir,
+      autoInterrogate: false,
       ...(options.tools ? { readOnlyTools: options.tools } : {}),
       ...(options.budget ? { reviewBudget: options.budget } : {}),
       ...(options.maxProviderRequests === undefined

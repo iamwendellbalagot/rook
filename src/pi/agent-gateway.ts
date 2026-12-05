@@ -2,6 +2,7 @@ import type { TaskChecklistItem } from "./task-checklist.js";
 import type { TaskReceiptSummary } from "./task-receipt.js";
 import type { SubagentProfile } from "./subagents.js";
 import type { SessionPredictionStats } from "./plyth-contracts.js";
+import type { InterrogationVerdict } from "./read-only-review.js";
 
 export type AgentEvent =
   | { type: "model_request_started" }
@@ -59,6 +60,16 @@ export type AgentEvent =
     }
   | { type: "run_settled"; aborted: boolean }
   | { type: "task_receipt"; text: string; summary?: TaskReceiptSummary }
+  | { type: "interrogation_started"; scopeLabel: string; attempt: number }
+  | {
+      type: "interrogation_finished";
+      scopeLabel: string;
+      attempt: number;
+      status: "ok" | "empty" | "error" | "cancelled";
+      verdict?: InterrogationVerdict;
+      report: string;
+      autoFixing?: boolean;
+    }
   | { type: "memory_supplied"; ids: readonly string[] }
   | { type: "error"; message: string };
 
@@ -305,6 +316,9 @@ export interface AgentGateway {
     action: "status" | "on" | "off" | "export" | "clear",
   ): string;
   inspectGitChanges(): Promise<string>;
+  interrogateChanges?(options?: {
+    target?: "working" | "commit" | "branch";
+  }): Promise<string>;
   reviewGitChanges(options?: {
     focus?: "simplicity";
     taskContext?: string;

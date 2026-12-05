@@ -2,10 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 import { plyth, hasPlyth } from "../optional-plyth.js";
 import type { AgentEvent } from "../../src/pi/agent-gateway.js";
 import {
+  buildAdversarialInterrogationPrompt,
+  buildInterrogationFixPrompt,
   buildReadOnlyReviewPrompt,
+  formatInterrogationTerminalReport,
+  parseInterrogationResponse,
   recentReviewTaskContext,
   renderPlythReviewReport,
   runReadOnlyReview,
+  shouldAutoFixInterrogation,
 } from "../../src/pi/read-only-review.js";
 
 describe("isolated read-only review", () => {
@@ -108,5 +113,44 @@ describe("isolated read-only review", () => {
     ]);
     expect(bounded.length).toBeLessThanOrEqual(6_000);
     expect(bounded).toContain("Earlier task context omitted");
+  });
+
+  it("parses adversarial interrogation JSON honestly, enforces 1x auto-fix cap, and formats terminal reports", () => {
+    const prompt = buildAdversarialInterrogationPrompt({
+      scopeLabel: "HEAD abc1234",
+      changes: "diff --git a/src/a.ts b/src/a.ts\n+const x = 1;",
+      receipt: {
+        outcome: "finished",
+        verificationStatus: "verified",
+        reproducedFailure: true,
+        editedFiles: ["src/a.ts"],
+        unattributedFiles: [],
+        checks: [{ label: "npm test", status: "passed" }],
+        partial: false,
+      },
+    });
+    expect(prompt).toContain("=== DETERMINISTIC VERIFICATION EVIDENCE ===");
+    expect(prompt).toContain("reproduced_failure_before_edit=yes");
+
+    const parsed = parseInterrogationResponse(
+      '```json\n{"verdict":"good_to_go","summary":"Missed edge case.","verified":["read src/a.ts"],"gaps":[],"defects":[{"severity":"must_fix","file":"src/a.ts","line":10,"title":"Null crash","detail":"Throws when input is empty","fix":"Guard empty input"},{"severity":"risk","title":"Missing file path"}]}\n```',
+      "HEAD abc1234",
+      "gpt-6-luna",
+    );
+    expect(parsed.verdict).toBe("fix_before_merge");
+    expect(parsed.defects).toHaveLength(1);
+    expect(parsed.defects[0]?.file).toBe("src/a.ts");
+
+    expect(shouldAutoFixInterrogation(parsed, 0, true)).toBe(true);
+    expect(shouldAutoFixInterrogation(parsed, 1, true)).toBe(false);
+    expect(shouldAutoFixInterrogation(parsed, 0, false)).toBe(false);
+
+    expect(buildInterrogationFixPrompt(parsed)).toContain(
+      "[MUST FIX] Null crash (src/a.ts:10)",
+    );
+    const report = formatInterrogationTerminalReport(parsed, 0);
+    expect(report).toContain("[INTERROGATE // FIX · 1 root cause]");
+    expect(report).toContain("HEAD abc1234");
+    expect(report).toContain("Null crash (src/a.ts:10)");
   });
 });

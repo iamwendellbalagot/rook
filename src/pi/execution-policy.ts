@@ -8,6 +8,11 @@ import type { PermissionMode } from "./agent-gateway.js";
 import type { RookPlaybook } from "./playbooks.js";
 import type { ProjectRecipeHint } from "../repo/project-recipes.js";
 
+export interface ReviewModelConfig {
+  provider: string;
+  id: string;
+}
+
 export interface ExecutionPolicyConfig {
   minimizeToolCalls: boolean;
   preferSimpleSolutions: boolean;
@@ -17,6 +22,9 @@ export interface ExecutionPolicyConfig {
   runFullSuiteByDefault: boolean;
   escalateOnUncertainty: boolean;
   verifyBeforeSettle: boolean;
+  autoInterrogate: boolean;
+  autoFixInterrogation: boolean;
+  reviewModel?: ReviewModelConfig;
 }
 
 const DEFAULT_CONFIG: ExecutionPolicyConfig = {
@@ -28,6 +36,8 @@ const DEFAULT_CONFIG: ExecutionPolicyConfig = {
   runFullSuiteByDefault: false,
   escalateOnUncertainty: true,
   verifyBeforeSettle: true,
+  autoInterrogate: true,
+  autoFixInterrogation: true,
 };
 
 export async function loadExecutionPolicyConfig(
@@ -95,7 +105,49 @@ export async function loadExecutionPolicyConfig(
       "verify_before_settle",
       DEFAULT_CONFIG.verifyBeforeSettle,
     ),
+    autoInterrogate: booleanOption(
+      testing,
+      "auto_interrogate",
+      DEFAULT_CONFIG.autoInterrogate,
+    ),
+    autoFixInterrogation: booleanOption(
+      testing,
+      "auto_fix_interrogation",
+      DEFAULT_CONFIG.autoFixInterrogation,
+    ),
+    ...(testing.review_model !== undefined
+      ? { reviewModel: parseReviewModel(testing.review_model) }
+      : {}),
   };
+}
+
+function parseReviewModel(value: unknown): ReviewModelConfig {
+  if (typeof value === "string") {
+    const slash = value.indexOf("/");
+    if (slash > 0 && slash < value.length - 1) {
+      return {
+        provider: value.slice(0, slash).trim(),
+        id: value.slice(slash + 1).trim(),
+      };
+    }
+    throw new Error(
+      'Policy option testing.review_model must be "provider/id" or { provider, id }.',
+    );
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>;
+    if (
+      typeof obj.provider === "string" &&
+      obj.provider.trim() &&
+      typeof obj.id === "string" &&
+      obj.id.trim()
+    ) {
+      return { provider: obj.provider.trim(), id: obj.id.trim() };
+    }
+  }
+  throw new Error(
+    'Policy option testing.review_model must be "provider/id" or { provider, id }.',
+  );
 }
 
 const QUALITY_GUIDANCE = (

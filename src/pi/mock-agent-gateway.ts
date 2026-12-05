@@ -148,6 +148,10 @@ export class MockAgentGateway implements AgentGateway {
     return "Git inspection is unavailable in mock mode.";
   }
 
+  async interrogateChanges(): Promise<string> {
+    return "Adversarial interrogation is unavailable in mock mode.";
+  }
+
   async reviewGitChanges(_options?: {
     focus?: "simplicity";
     taskContext?: string;

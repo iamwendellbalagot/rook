@@ -183,6 +183,117 @@ export function inspectGitWorkspace(
   );
 }
 
+/** Inspect the latest HEAD commit diff while filtering sensitive paths. */
+export function inspectGitCommit(
+  cwd: string,
+): { label: string; changes: string } | null {
+  const meta = safeGit(cwd, ["log", "-1", "--format=%h%x00%s"]).trim();
+  if (!meta) return null;
+  const [shortSha = "HEAD", subject = ""] = meta.split("\0");
+  const files = safeGit(cwd, [
+    "diff-tree",
+    "--no-commit-id",
+    "--name-only",
+    "-r",
+    "-z",
+    "--root",
+    "HEAD",
+  ])
+    .split("\0")
+    .filter((path) => path && isSafeRepoPath(path));
+  if (files.length === 0) return null;
+  const diff = runGit(cwd, [
+    "--literal-pathspecs",
+    "show",
+    "--format=",
+    "--no-ext-diff",
+    "--no-textconv",
+    "HEAD",
+    "--",
+    ...files,
+  ]);
+  if (!diff.trim()) return null;
+  const trimmedSubject =
+    subject.length > 48 ? `${subject.slice(0, 45)}…` : subject;
+  return {
+    label: trimmedSubject ? `HEAD ${shortSha} (${trimmedSubject})` : `HEAD ${shortSha}`,
+    changes: limitOutput(
+      `Commit ${shortSha}: ${subject}\nFiles (${files.length}): ${files.join(", ")}\n\nDiff:\n${diff}`,
+    ),
+  };
+}
+
+/** Inspect all commits on the current branch ahead of the base branch (filtering sensitive paths). */
+export function inspectGitBranchAhead(
+  cwd: string,
+): { label: string; changes: string; baseBranch: string; headBranch: string } | null {
+  const headBranch = safeGit(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]).trim();
+  if (!headBranch) return null;
+  const originHead = safeGit(cwd, [
+    "symbolic-ref",
+    "--quiet",
+    "--short",
+    "refs/remotes/origin/HEAD",
+  ]).trim();
+  const candidates = [
+    ...(originHead ? [originHead.replace(/^origin\//, ""), originHead] : []),
+    "main",
+    "master",
+    "origin/main",
+    "origin/master",
+  ];
+  let baseBranch: string | undefined;
+  for (const candidate of candidates) {
+    if (!candidate || candidate === headBranch) continue;
+    if (safeGit(cwd, ["rev-parse", "--verify", "--quiet", candidate]).trim()) {
+      baseBranch = candidate;
+      break;
+    }
+  }
+  if (!baseBranch) return null;
+  const countText = safeGit(cwd, [
+    "rev-list",
+    "--count",
+    `${baseBranch}..HEAD`,
+  ]).trim();
+  const commitCount = Number(countText);
+  if (!Number.isFinite(commitCount) || commitCount <= 0) return null;
+  const files = safeGit(cwd, [
+    "diff",
+    "--name-only",
+    "-z",
+    `${baseBranch}...HEAD`,
+  ])
+    .split("\0")
+    .filter((path) => path && isSafeRepoPath(path));
+  if (files.length === 0) return null;
+  const diff = runGit(cwd, [
+    "--literal-pathspecs",
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    `${baseBranch}...HEAD`,
+    "--",
+    ...files,
+  ]);
+  if (!diff.trim()) return null;
+  const log = safeGit(cwd, [
+    "log",
+    "--oneline",
+    "-n",
+    "20",
+    `${baseBranch}..HEAD`,
+  ]).trim();
+  return {
+    baseBranch,
+    headBranch,
+    label: `${headBranch} → ${baseBranch} (${commitCount} commit${commitCount === 1 ? "" : "s"})`,
+    changes: limitOutput(
+      `Branch ${headBranch} ahead of ${baseBranch} (${commitCount} commit${commitCount === 1 ? "" : "s"}):\n${log}\n\nDiff:\n${diff}`,
+    ),
+  };
+}
+
 export function changedRepoFiles(cwd: string): string[] {
   let output = "";
   try {

@@ -131,6 +131,23 @@ const BUILTIN_SLASH_COMMANDS: SlashCommandSuggestion[] = [
     description:
       "Run a read-only review; simplicity questions complexity; --file scopes it",
   },
+  {
+    command: "/interrogate",
+    description:
+      "Adversarial evidence-only interrogation ([commit|branch], falls back to HEAD)",
+  },
+  {
+    command: "/bug",
+    description: "<task> Activate bug-fix playbook & seed checklist",
+  },
+  {
+    command: "/feature",
+    description: "<task> Activate feature playbook & seed checklist",
+  },
+  {
+    command: "/refactor",
+    description: "<task> Activate refactor playbook & seed checklist",
+  },
   { command: "/explore", description: "Research a question in fresh context" },
   {
     command: "/architect",
@@ -1123,6 +1140,32 @@ export function createRookTui(options: RookTuiOptions): RookTuiController {
         event.text.split("\n").map(safeTerminalText).join("\n"),
         "muted",
       );
+    } else if (event.type === "interrogation_started") {
+      loadingIndicator.setText(
+        tone(
+          `Interrogating ${safeTerminalText(event.scopeLabel)}${event.attempt > 0 ? " (final check)" : ""}…`,
+          "blue",
+        ),
+      );
+      tui.requestRender();
+    } else if (event.type === "interrogation_finished") {
+      loadingIndicator.setText("");
+      const color =
+        event.status === "error" || event.verdict === "fix_before_merge"
+          ? "error"
+          : event.verdict === "good_to_go"
+            ? "assistant"
+            : "muted";
+      appendText(
+        event.report.split("\n").map(safeTerminalText).join("\n"),
+        color,
+      );
+      if (event.autoFixing) {
+        loadingIndicator.setText(
+          tone("Auto-fixing blocking defects (1×)…", "blue"),
+        );
+        tui.requestRender();
+      }
     } else if (event.type === "memory_supplied" && event.ids.length) {
       suppliedMemoryIds = event.ids;
       const count = event.ids.length;
@@ -1279,7 +1322,7 @@ export function createRookTui(options: RookTuiOptions): RookTuiController {
         case "/help":
           removeHome();
           appendText(
-            "Available: /help, /login, /logout, /model, /settings, /plyth, /mcp, /new, /sessions, /resume, /fork, /compact, /skills, /prompts, /ask <question>, /explore <question>, /architect <task>, /agents [name <task>], /steer <text>, /follow-up <text>, /plan, /build, /permissions [revoke <grant-id>], /diff, /review [simplicity] [--file path ...], /undo [confirm], /memory status|show|detail|verify|pause|resume|opt-out|opt-in|pending|confirm|cancel|forget, /cancel, /exit",
+            "Available: /help, /login, /logout, /model, /settings, /plyth, /mcp, /new, /sessions, /resume, /fork, /compact, /skills, /prompts, /ask <question>, /bug <task>, /feature <task>, /refactor <task>, /explore <question>, /architect <task>, /agents [name <task>], /steer <text>, /follow-up <text>, /plan, /build, /permissions [revoke <grant-id>], /diff, /review [simplicity] [--file path ...], /interrogate [commit|branch], /undo [confirm], /memory status|show|detail|verify|pause|resume|opt-out|opt-in|pending|confirm|cancel|forget, /cancel, /exit",
             "muted",
           );
           return;
@@ -1291,6 +1334,51 @@ export function createRookTui(options: RookTuiOptions): RookTuiController {
           }
           restoreMode = state.mode;
           break;
+        }
+        case "/bug":
+        case "/feature":
+        case "/refactor": {
+          const task = prompt.slice(command.length).trim();
+          if (!task) {
+            appendText(`Usage: ${command} <describe task>`, "error");
+            return;
+          }
+          const playbook =
+            command === "/bug"
+              ? "bug-fix"
+              : command === "/feature"
+                ? "feature"
+                : "refactor";
+          inferencePrompt = `Call \`rook_playbook\` with \`name: "${playbook}"\` first to seed \`rook_todo\`, then follow every playbook step rigorously for this task:\n\n${task}`;
+          break;
+        }
+        case "/interrogate": {
+          removeHome();
+          const arg = prompt.slice("/interrogate".length).trim().toLowerCase();
+          const target = !arg
+            ? "working"
+            : arg === "commit" || arg === "current"
+              ? "commit"
+              : arg === "branch" || arg === "pr"
+                ? "branch"
+                : undefined;
+          if (!target) {
+            appendText(
+              "Usage: /interrogate [commit|current|branch]",
+              "error",
+            );
+            return;
+          }
+          if (!options.gateway.interrogateChanges) {
+            appendText("Adversarial interrogation is unavailable.", "error");
+            return;
+          }
+          try {
+            await options.gateway.interrogateChanges({ target });
+          } catch (error) {
+            appendText(errorMessage(error), "error");
+          }
+          return;
         }
         case "/diff":
           removeHome();

@@ -434,6 +434,8 @@ export async function runStdioProtocol(
               ...(options.autoApprove !== undefined
                 ? { autoApprove: options.autoApprove }
                 : {}),
+              // Laplace manages cross-model post-Build interrogation in the Dock.
+              autoInterrogate: false,
               // Tool scope is fixed for the lifetime of the stdio process:
               // ask processes stay read-only apart from approved MCP calls; build processes pin BUILD_TOOLS.
               ...(processMode === "build"
