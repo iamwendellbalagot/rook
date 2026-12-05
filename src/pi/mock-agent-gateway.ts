@@ -148,6 +148,12 @@ export class MockAgentGateway implements AgentGateway {
     return "Git inspection is unavailable in mock mode.";
   }
 
+  getAutoInterrogate(): { enabled: boolean; autoFix: boolean } {
+    return { enabled: false, autoFix: false };
+  }
+
+  setAutoInterrogate(): void {}
+
   async interrogateChanges(): Promise<string> {
     return "Adversarial interrogation is unavailable in mock mode.";
   }

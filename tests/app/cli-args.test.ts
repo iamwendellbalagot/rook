@@ -35,4 +35,20 @@ describe("CLI argument parsing", () => {
       smoke: true,
     });
   });
+
+  it("supports --no-interrogate and --no-auto-fix without breaking prompts", () => {
+    expect(
+      parseCliArguments(
+        ["--no-interrogate", "--no-auto-fix", "Fix bug"],
+        "/workspace",
+      ),
+    ).toEqual({
+      cwd: "/workspace",
+      prompt: "Fix bug",
+      mock: false,
+      smoke: false,
+      autoInterrogate: false,
+      autoFixInterrogation: false,
+    });
+  });
 });

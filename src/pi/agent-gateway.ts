@@ -316,6 +316,8 @@ export interface AgentGateway {
     action: "status" | "on" | "off" | "export" | "clear",
   ): string;
   inspectGitChanges(): Promise<string>;
+  getAutoInterrogate?(): { enabled: boolean; autoFix: boolean };
+  setAutoInterrogate?(enabled: boolean, autoFix?: boolean): void;
   interrogateChanges?(options?: {
     target?: "working" | "commit" | "branch";
   }): Promise<string>;

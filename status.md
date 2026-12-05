@@ -1,6 +1,12 @@
 # Work Handoff Status
 
-## Current handoff — Rook CLI auto-interrogate + 1× auto-fix loop and `/interrogate`, `/bug`, `/feature`, `/refactor` commands (2026-12-06)
+## Current handoff — Rook CLI interrogation toggle options (`--no-interrogate`, `/interrogate off`) (2026-12-06)
+
+- **CLI flags (`src/index.ts`, `tests/app/cli-args.test.ts`):** Added `--no-interrogate` and `--no-auto-fix` flags to disable post-Build auto-interrogation and/or `1×` auto-fix for a CLI or headless `rook` invocation (without altering project `.rook/policy.json`).
+- **Gateway & TUI runtime toggles (`src/pi/agent-gateway.ts`, `src/pi/pi-agent-gateway.ts`, `src/pi/mock-agent-gateway.ts`, `src/tui/rook-tui.ts`):** Added `getAutoInterrogate()` / `setAutoInterrogate(enabled, autoFix)` on `AgentGateway` and extended TUI `/interrogate` with `on`, `off`, `fix on`, `fix off`, and `status`.
+- **Validation:** `npm run typecheck`, `npm run build`, `git diff --check`, and focused Vitest (`tests/app/cli-args.test.ts`, `tests/pi/read-only-review.test.ts`, `tests/pi/execution-policy.test.ts`, `tests/protocol/stdio.test.ts` — 4 files, 37 passed). Dev checkout `dist/` rebuilt.
+
+## Previous handoff — Rook CLI auto-interrogate + 1× auto-fix loop and `/interrogate`, `/bug`, `/feature`, `/refactor` commands (2026-12-06)
 
 - **Adversarial interrogation contract & policy (`src/pi/read-only-review.ts`, `src/pi/execution-policy.ts`, `src/pi/plan-inspection-tool.ts`):** Upgraded `buildReadOnlyReviewPrompt` to evidence-only adversarial rules; added `buildAdversarialInterrogationPrompt`, `parseInterrogationResponse`, `shouldAutoFixInterrogation` (strict `1×` cap), `buildInterrogationFixPrompt`, and `formatInterrogationTerminalReport`; added sensitive-path-filtered `inspectGitCommit` and `inspectGitBranchAhead` helpers; added `.rook/policy.json` `testing.auto_interrogate` (default `true`), `testing.auto_fix_interrogation` (default `true`), and optional `testing.review_model` (`"provider/id"` or `{ provider, id }`).
 - **Gateway post-Build loop & stdio isolation (`src/pi/agent-gateway.ts`, `src/pi/pi-agent-gateway.ts`, `src/pi/mock-agent-gateway.ts`, `src/protocol/stdio.ts`):** Added `interrogation_started` / `interrogation_finished` events and `interrogateChanges({ target })`; Build turns with clean edits in CLI/headless mode now automatically run fresh-context adversarial interrogation + at most **1** remediation turn + final re-interrogation. `stdio.ts` sets `autoInterrogate: false` so Laplace never double-interrogates.

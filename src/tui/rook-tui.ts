@@ -134,7 +134,7 @@ const BUILTIN_SLASH_COMMANDS: SlashCommandSuggestion[] = [
   {
     command: "/interrogate",
     description:
-      "Adversarial evidence-only interrogation ([commit|branch], falls back to HEAD)",
+      "Run or toggle interrogation ([commit|branch|on|off|fix on|fix off|status])",
   },
   {
     command: "/bug",
@@ -1322,7 +1322,7 @@ export function createRookTui(options: RookTuiOptions): RookTuiController {
         case "/help":
           removeHome();
           appendText(
-            "Available: /help, /login, /logout, /model, /settings, /plyth, /mcp, /new, /sessions, /resume, /fork, /compact, /skills, /prompts, /ask <question>, /bug <task>, /feature <task>, /refactor <task>, /explore <question>, /architect <task>, /agents [name <task>], /steer <text>, /follow-up <text>, /plan, /build, /permissions [revoke <grant-id>], /diff, /review [simplicity] [--file path ...], /interrogate [commit|branch], /undo [confirm], /memory status|show|detail|verify|pause|resume|opt-out|opt-in|pending|confirm|cancel|forget, /cancel, /exit",
+            "Available: /help, /login, /logout, /model, /settings, /plyth, /mcp, /new, /sessions, /resume, /fork, /compact, /skills, /prompts, /ask <question>, /bug <task>, /feature <task>, /refactor <task>, /explore <question>, /architect <task>, /agents [name <task>], /steer <text>, /follow-up <text>, /plan, /build, /permissions [revoke <grant-id>], /diff, /review [simplicity] [--file path ...], /interrogate [commit|branch|on|off|fix on|fix off|status], /undo [confirm], /memory status|show|detail|verify|pause|resume|opt-out|opt-in|pending|confirm|cancel|forget, /cancel, /exit",
             "muted",
           );
           return;
@@ -1354,17 +1354,56 @@ export function createRookTui(options: RookTuiOptions): RookTuiController {
         }
         case "/interrogate": {
           removeHome();
-          const arg = prompt.slice("/interrogate".length).trim().toLowerCase();
-          const target = !arg
-            ? "working"
-            : arg === "commit" || arg === "current"
-              ? "commit"
-              : arg === "branch" || arg === "pr"
-                ? "branch"
-                : undefined;
+          const rawArg = prompt.slice("/interrogate".length).trim().toLowerCase();
+          const parts = rawArg ? rawArg.split(/\s+/) : [];
+          const formatStatus = () => {
+            const current = options.gateway.getAutoInterrogate?.();
+            return current
+              ? `Auto-interrogate: ${current.enabled ? "on" : "off"} · auto-fix 1×: ${current.autoFix ? "on" : "off"}`
+              : "Auto-interrogate settings are unavailable.";
+          };
+          if (parts[0] === "status" && parts.length === 1) {
+            appendText(formatStatus(), "muted");
+            return;
+          }
+          if ((parts[0] === "on" || parts[0] === "off") && parts.length === 1) {
+            if (!options.gateway.setAutoInterrogate) {
+              appendText("Auto-interrogate toggle is unavailable.", "error");
+              return;
+            }
+            options.gateway.setAutoInterrogate(parts[0] === "on");
+            appendText(formatStatus(), "muted");
+            return;
+          }
+          if (
+            parts[0] === "fix" &&
+            (parts[1] === "on" || parts[1] === "off") &&
+            parts.length === 2
+          ) {
+            if (!options.gateway.setAutoInterrogate) {
+              appendText("Auto-interrogate toggle is unavailable.", "error");
+              return;
+            }
+            const current = options.gateway.getAutoInterrogate?.();
+            options.gateway.setAutoInterrogate(
+              current?.enabled ?? true,
+              parts[1] === "on",
+            );
+            appendText(formatStatus(), "muted");
+            return;
+          }
+          const arg = parts[0] ?? "";
+          const target =
+            parts.length === 0
+              ? "working"
+              : parts.length === 1 && (arg === "commit" || arg === "current")
+                ? "commit"
+                : parts.length === 1 && (arg === "branch" || arg === "pr")
+                  ? "branch"
+                  : undefined;
           if (!target) {
             appendText(
-              "Usage: /interrogate [commit|current|branch]",
+              "Usage: /interrogate [commit|current|branch|on|off|fix on|fix off|status]",
               "error",
             );
             return;

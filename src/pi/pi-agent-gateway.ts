@@ -235,6 +235,7 @@ export async function createPiAgentGateway(
     isolatedEvaluation?: boolean;
     autoApprove?: boolean;
     autoInterrogate?: boolean;
+    autoFixInterrogation?: boolean;
     onProviderRequest?: (count: number) => void;
   } = {},
 ): Promise<AgentGateway> {
@@ -880,11 +881,13 @@ export async function createPiAgentGateway(
     };
   }
 
-  const autoInterrogateEnabled =
+  let autoInterrogateEnabled =
     options.autoInterrogate ??
     (executionConfig.autoInterrogate &&
       !options.isolatedEvaluation &&
       !options.reviewBudget);
+  let autoFixInterrogationEnabled =
+    options.autoFixInterrogation ?? executionConfig.autoFixInterrogation;
 
   const resolveInterrogationModel = (): ModelInfo | undefined => {
     const selected = runtime.session.model;
@@ -1082,7 +1085,7 @@ export async function createPiAgentGateway(
         shouldAutoFixInterrogation(
           parsed,
           attempt,
-          executionConfig.autoFixInterrogation,
+          autoFixInterrogationEnabled,
         );
       const report = formatInterrogationTerminalReport(parsed, attempt);
       emit({
@@ -1236,7 +1239,7 @@ export async function createPiAgentGateway(
             shouldAutoFixInterrogation(
               firstPass.parsed,
               0,
-              executionConfig.autoFixInterrogation,
+              autoFixInterrogationEnabled,
             )
           ) {
             const fixReceipt = new TaskReceipt(cwd);
@@ -1498,6 +1501,16 @@ export async function createPiAgentGateway(
         attempt: 0,
       });
       return outcome.report;
+    },
+    getAutoInterrogate() {
+      return {
+        enabled: autoInterrogateEnabled,
+        autoFix: autoFixInterrogationEnabled,
+      };
+    },
+    setAutoInterrogate(enabled, autoFix) {
+      autoInterrogateEnabled = enabled;
+      if (autoFix !== undefined) autoFixInterrogationEnabled = autoFix;
     },
     async reviewGitChanges(options = {}) {
       const inspectionId = "review-git-inspection";

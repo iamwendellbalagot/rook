@@ -30,9 +30,18 @@ import {
 export function parseCliArguments(
   args: string[],
   defaultCwd = process.cwd(),
-): { cwd: string; prompt: string; mock: boolean; smoke: boolean } {
+): {
+  cwd: string;
+  prompt: string;
+  mock: boolean;
+  smoke: boolean;
+  autoInterrogate?: boolean;
+  autoFixInterrogation?: boolean;
+} {
   const mock = args.includes("--mock") || args.includes("--smoke");
   const smoke = args.includes("--smoke");
+  const noInterrogate = args.includes("--no-interrogate");
+  const noAutoFix = args.includes("--no-auto-fix");
   const cwdIndex = args.indexOf("--cwd");
   const cwdArgument = cwdIndex === -1 ? undefined : args[cwdIndex + 1];
   if (cwdIndex !== -1 && !cwdArgument) throw new Error("--cwd requires a path");
@@ -43,11 +52,20 @@ export function parseCliArguments(
         (arg, index) =>
           arg !== "--mock" &&
           arg !== "--smoke" &&
+          arg !== "--no-interrogate" &&
+          arg !== "--no-auto-fix" &&
           arg !== "--cwd" &&
           (cwdIndex === -1 || index !== cwdIndex + 1),
       )
       .join(" ") || (smoke ? "smoke test" : "");
-  return { cwd, prompt, mock, smoke };
+  return {
+    cwd,
+    prompt,
+    mock,
+    smoke,
+    ...(noInterrogate ? { autoInterrogate: false } : {}),
+    ...(noAutoFix ? { autoFixInterrogation: false } : {}),
+  };
 }
 
 export async function main(args = process.argv.slice(2)): Promise<void> {
@@ -103,7 +121,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   }
   if (args.includes("--help") || args.includes("-h")) {
     console.log(
-      "Usage: rook [--cwd PATH] [--mock] [PROMPT]\n       rook skills [list|install|remove] ...\n       rook worktree [create|list|remove] ...\n\nStart the Rook TUI, send a one-shot prompt, manage Rook-scoped skills, or manage isolated Git worktrees.",
+      "Usage: rook [--cwd PATH] [--mock] [--no-interrogate] [--no-auto-fix] [PROMPT]\n       rook skills [list|install|remove] ...\n       rook worktree [create|list|remove] ...\n\nStart the Rook TUI, send a one-shot prompt, manage Rook-scoped skills, or manage isolated Git worktrees.\nOptions:\n  --no-interrogate  Disable automatic post-Build interrogation for this run\n  --no-auto-fix     Disable 1× automatic remediation after interrogation",
     );
     return;
   }
@@ -112,7 +130,8 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     return;
   }
 
-  const { cwd, prompt, mock } = parseCliArguments(args);
+  const { cwd, prompt, mock, autoInterrogate, autoFixInterrogation } =
+    parseCliArguments(args);
   if (!prompt && !stdin.isTTY) {
     throw new Error("Pass a prompt argument when running non-interactively.");
   }
@@ -175,6 +194,10 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
               }
             : {}),
           ...(memoryCapture ? { memoryCapture } : {}),
+          ...(autoInterrogate !== undefined ? { autoInterrogate } : {}),
+          ...(autoFixInterrogation !== undefined
+            ? { autoFixInterrogation }
+            : {}),
         });
     await runApplication({
       cwd,
