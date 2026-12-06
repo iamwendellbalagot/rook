@@ -26,6 +26,7 @@ export interface LoadSkillsOptions {
 }
 
 const MAX_SKILL_BYTES = 128 * 1024;
+const MAX_SKILL_EXPAND_BYTES = 64 * 1024;
 const MAX_SCAN_DEPTH = 4;
 
 /**
@@ -165,4 +166,55 @@ function parseFrontmatter(content: string): {
   }
 
   return result;
+}
+
+/**
+ * Expands `/<skill-name>` or `/skill:<skill-name>` commands into the skill's
+ * SKILL.md instructions plus any trailing user arguments.
+ */
+export function expandSkillCommand(
+  prompt: string,
+  skills: readonly LoadedSkill[],
+): { expanded: string; skillName?: string } {
+  const trimmed = prompt.trim();
+  if (!trimmed.startsWith("/")) return { expanded: prompt };
+
+  const match = /^\/(?:skill:)?([^\s]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+  if (!match?.[1]) return { expanded: prompt };
+  const requestedName = match[1];
+  const trailingArgs = (match[2] ?? "").trim();
+
+  const skill = skills.find((s) => s.name === requestedName);
+  if (!skill) return { expanded: prompt };
+
+  try {
+    const stat = lstatSync(skill.filePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return { expanded: prompt };
+    }
+    const realFile = realpathSync(skill.filePath);
+    const realBase = realpathSync(skill.baseDir);
+    if (!isInside(realFile, realBase)) {
+      return { expanded: prompt };
+    }
+
+    let content = readFileSync(realFile, "utf8");
+    const stripped = content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "").trim();
+    content = stripped || content.trim();
+    if (Buffer.byteLength(content, "utf8") > MAX_SKILL_EXPAND_BYTES) {
+      content = `${content.slice(0, MAX_SKILL_EXPAND_BYTES)}\n\n[Skill instructions truncated at 64 KiB.]`;
+    }
+
+    const parts = [
+      `<skill name="${skill.name}" location="${skill.filePath}">`,
+      content,
+      "</skill>",
+    ];
+    if (trailingArgs) {
+      parts.push("", trailingArgs);
+    }
+    return { expanded: parts.join("\n"), skillName: skill.name };
+  } catch {
+    return { expanded: prompt };
+  }
 }

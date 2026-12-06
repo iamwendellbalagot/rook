@@ -129,12 +129,15 @@ export type LlmStreamChunk =
   | { type: "done"; message: AssistantMessage }
   | { type: "error"; message: AssistantMessage };
 
+export type CacheRetention = "none" | "short" | "long";
+
 export interface LlmStreamRequest {
   model: RookModelDescriptor;
   systemPrompt: string;
   messages: RookMessage[];
   tools: LlmToolSpec[];
   thinkingLevel?: ThinkingLevel;
+  cacheRetention?: CacheRetention;
   maxTokens?: number;
   sessionId?: string;
   signal?: AbortSignal;

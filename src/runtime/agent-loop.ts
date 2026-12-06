@@ -16,6 +16,7 @@ import type {
 } from "./types.js";
 import type { ExtensionRunner } from "./extension-runner.js";
 import type { RookSessionStore } from "./session-store.js";
+import { validateToolArguments } from "./tool-validation.js";
 import type { AgentEvent } from "../pi/agent-gateway.js";
 import { TASK_CHECKLIST_TOOL_NAME } from "../pi/task-checklist.js";
 import { formatAgentError } from "../pi/errors.js";
@@ -32,6 +33,18 @@ import {
 const MAX_RETRIES = 2;
 const BASE_RETRY_DELAY_MS = 1_200;
 const MAX_TURNS_PER_RUN = 100;
+const MAX_PARALLEL_READ_TOOLS = 6;
+
+const CONCURRENT_SAFE_TOOLS = new Set([
+  "read",
+  "find",
+  "ls",
+  "rook_search",
+  "rook_map",
+  "rook_inspect",
+  "rook_code",
+  "rook_history",
+]);
 
 export interface AgentLoopConfig {
   cwd: string;
@@ -42,8 +55,10 @@ export interface AgentLoopConfig {
   getThinkingLevel: () => ThinkingLevel;
   getBaseSystemPrompt: () => string;
   getActiveTools: () => readonly RookToolDefinition[];
+  getSkills?: () => readonly { name: string }[];
   onEvent: (event: AgentEvent) => void;
   onContextOverflow?: () => Promise<boolean>;
+  shouldCompactBeforeTurn?: () => Promise<boolean> | boolean;
 }
 
 /**
@@ -141,12 +156,14 @@ export class AgentLoop {
     const session = this.config.getSession();
     const ctx = this.extensionContext();
 
+    const skills = this.config.getSkills?.();
     const beforeStart = await this.config.extensions.emitBeforeAgentStart(
       {
         type: "before_agent_start",
         prompt,
         systemPrompt: this.config.getBaseSystemPrompt(),
         messageType,
+        ...(skills ? { systemPromptOptions: { skills } } : {}),
       },
       ctx,
     );
@@ -194,6 +211,10 @@ export class AgentLoop {
         description: t.description,
         parameters: t.parameters as unknown as Record<string, unknown>,
       }));
+
+      if (this.config.shouldCompactBeforeTurn) {
+        await this.config.shouldCompactBeforeTurn();
+      }
 
       const rawMessages = session.buildContextMessages();
       const messages = await this.config.extensions.emitContext(rawMessages, ctx);
@@ -272,28 +293,35 @@ export class AgentLoop {
       }
 
       const turnToolResults: ToolResultEvent[] = [];
-      for (const call of toolCalls) {
+      for (const batch of partitionToolBatches(toolCalls)) {
         if (signal.aborted) break;
-        const resultEvent = await this.executeToolCall(
-          call,
-          toolMap,
-          signal,
-          ctx,
-        );
-        turnToolResults.push(resultEvent);
-        session.appendMessage({
-          role: "toolResult",
-          toolCallId: resultEvent.toolCallId,
-          toolName: resultEvent.toolName,
-          content: resultEvent.content,
-          ...(resultEvent.details !== undefined
-            ? { details: resultEvent.details }
-            : {}),
-          isError: resultEvent.isError,
-          timestamp: Date.now(),
-        });
+        const batchResults =
+          batch.parallel && batch.calls.length > 1
+            ? await runWithConcurrency(
+                batch.calls,
+                MAX_PARALLEL_READ_TOOLS,
+                (call) => this.executeToolCall(call, toolMap, signal, ctx),
+              )
+            : await runSequential(batch.calls, (call) =>
+                this.executeToolCall(call, toolMap, signal, ctx),
+              );
 
-        // If user steered mid-turn, break out of remaining tool calls to respond.
+        for (const resultEvent of batchResults) {
+          turnToolResults.push(resultEvent);
+          session.appendMessage({
+            role: "toolResult",
+            toolCallId: resultEvent.toolCallId,
+            toolName: resultEvent.toolName,
+            content: resultEvent.content,
+            ...(resultEvent.details !== undefined
+              ? { details: resultEvent.details }
+              : {}),
+            isError: resultEvent.isError,
+            timestamp: Date.now(),
+          });
+        }
+
+        // If user steered mid-turn, break out of remaining batches to respond.
         if (this.steeringQueue.length > 0) break;
       }
 
@@ -328,6 +356,7 @@ export class AgentLoop {
           messages,
           tools,
           thinkingLevel: this.config.getThinkingLevel(),
+          cacheRetention: "short",
           sessionId: this.config.getSession().getSessionId(),
           signal,
         });
@@ -431,6 +460,18 @@ export class AgentLoop {
         toolName: call.name,
         input: args,
         content: [{ type: "text", text: `Unknown or inactive tool: ${call.name}` }],
+        isError: true,
+      };
+    }
+
+    const validation = validateToolArguments(tool, args);
+    if (!validation.ok) {
+      return {
+        type: "tool_result",
+        toolCallId: call.id,
+        toolName: call.name,
+        input: args,
+        content: [{ type: "text", text: validation.message }],
         isError: true,
       };
     }
@@ -706,4 +747,52 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
     };
     signal.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+function partitionToolBatches(
+  calls: readonly ToolCallPart[],
+): { parallel: boolean; calls: ToolCallPart[] }[] {
+  const batches: { parallel: boolean; calls: ToolCallPart[] }[] = [];
+  for (const call of calls) {
+    const isReadSafe = CONCURRENT_SAFE_TOOLS.has(call.name);
+    const last = batches.at(-1);
+    if (isReadSafe && last?.parallel) {
+      last.calls.push(call);
+    } else if (isReadSafe) {
+      batches.push({ parallel: true, calls: [call] });
+    } else {
+      batches.push({ parallel: false, calls: [call] });
+    }
+  }
+  return batches;
+}
+
+async function runSequential<T, R>(
+  items: readonly T[],
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  for (const item of items) {
+    results.push(await fn(item));
+  }
+  return results;
+}
+
+async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex++;
+        results[index] = await fn(items[index]!);
+      }
+    }),
+  );
+  return results;
 }

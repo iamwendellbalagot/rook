@@ -451,6 +451,9 @@ export class PiAiRuntimeAdapter
     const reasoning = toPiThinkingLevel(request.thinkingLevel);
     const streamOptions: Record<string, unknown> = {};
     if (reasoning !== undefined) streamOptions.reasoning = reasoning;
+    if (request.cacheRetention !== undefined) {
+      streamOptions.cacheRetention = request.cacheRetention;
+    }
     if (request.maxTokens !== undefined) streamOptions.maxTokens = request.maxTokens;
     if (request.sessionId !== undefined) streamOptions.sessionId = request.sessionId;
     if (request.signal !== undefined) streamOptions.signal = request.signal;

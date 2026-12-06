@@ -44,7 +44,11 @@ import { RookMcpManager } from "./mcp-manager.js";
 import { createBuiltinFsTools } from "./tools/fs-tools.js";
 import { FileReadTracker } from "./tools/file-state.js";
 import { createNativeBashTool } from "./tools/bash-tool.js";
-import { loadSkillsFromDir, type LoadedSkill } from "./skills-loader.js";
+import {
+  expandSkillCommand,
+  loadSkillsFromDir,
+  type LoadedSkill,
+} from "./skills-loader.js";
 import { getRookSkillDirectories } from "../skills/manager.js";
 import {
   TaskState,
@@ -207,6 +211,22 @@ export interface RookAgentGatewayOptions {
   sharedAdapter?: PiAiRuntimeAdapter;
   /** Disable session file persistence (used by ephemeral subagents/reviews). */
   ephemeralSession?: boolean;
+  /** Override context-window compaction threshold ratio (default 0.85). */
+  compactionThresholdRatio?: number;
+}
+
+const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.85;
+const MIN_COMPACTION_CONTEXT_WINDOW = 16_000;
+
+export function shouldCompactAtThreshold(
+  tokens: number | null,
+  contextWindow: number | undefined,
+  ratio = DEFAULT_COMPACTION_THRESHOLD_RATIO,
+): boolean {
+  if (tokens === null || !contextWindow || contextWindow < MIN_COMPACTION_CONTEXT_WINDOW) {
+    return false;
+  }
+  return tokens >= Math.floor(contextWindow * ratio);
 }
 
 export async function createRookAgentGateway(
@@ -580,6 +600,26 @@ export async function createRookAgentGateway(
       });
 
       const estimatedTokensAfter = estimateTokens(session.buildContextMessages());
+      lastInputTokens = estimatedTokensAfter;
+      if (activeModel) {
+        const percent =
+          activeModel.contextWindow > 0
+            ? Math.min(
+                100,
+                Math.round(
+                  (estimatedTokensAfter / activeModel.contextWindow) * 100,
+                ),
+              )
+            : null;
+        emit({
+          type: "context_usage",
+          usage: {
+            tokens: estimatedTokensAfter,
+            contextWindow: activeModel.contextWindow,
+            percent,
+          },
+        });
+      }
       await extensions.emitSessionLifecycle("session_compact", ctx);
       emit({
         type: "compaction",
@@ -602,6 +642,8 @@ export async function createRookAgentGateway(
     }
   };
 
+  let compactedAtThresholdInRun = false;
+
   // Agent loop
   const loop = new AgentLoop({
     cwd,
@@ -617,6 +659,7 @@ export async function createRookAgentGateway(
         skills: cachedSkills,
       }),
     getActiveTools: () => getActiveToolDefinitions(),
+    getSkills: () => cachedSkills,
     onEvent: (event) => {
       if (event.type === "model_request_started") {
         providerRequests++;
@@ -654,6 +697,25 @@ export async function createRookAgentGateway(
     onContextOverflow: async () => {
       try {
         await compactSession(undefined, "overflow");
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    shouldCompactBeforeTurn: async () => {
+      if (compactedAtThresholdInRun) return false;
+      if (
+        !shouldCompactAtThreshold(
+          lastInputTokens,
+          activeModel?.contextWindow,
+          options.compactionThresholdRatio,
+        )
+      ) {
+        return false;
+      }
+      compactedAtThresholdInRun = true;
+      try {
+        await compactSession(undefined, "threshold");
         return true;
       } catch {
         return false;
@@ -763,17 +825,22 @@ export async function createRookAgentGateway(
     isRunning: () => loop.isRunning(),
 
     async send(prompt: string, disposition: PromptDisposition = "normal") {
+      cachedSkills = discoverRookSkills(cwd);
+      const expandedPrompt = expandSkillCommand(prompt, cachedSkills).expanded;
+
       if (loop.isRunning()) {
         if (disposition === "steer") {
-          loop.steer(prompt);
+          loop.steer(expandedPrompt);
           return;
         }
         if (disposition === "follow_up") {
-          loop.followUp(prompt);
+          loop.followUp(expandedPrompt);
           return;
         }
         throw new Error("A run is already active; use steer or follow_up.");
       }
+
+      compactedAtThresholdInRun = false;
 
       if (mode === "build") {
         activeReceipt = new TaskReceipt(cwd);
@@ -786,7 +853,7 @@ export async function createRookAgentGateway(
         activeReceipt = undefined;
       }
 
-      const { aborted } = await loop.runPrompt(prompt, "user");
+      const { aborted } = await loop.runPrompt(expandedPrompt, "user");
 
       if (mode === "build" && activeReceipt && !aborted) {
         const text = activeReceipt.render();
@@ -928,7 +995,10 @@ export async function createRookAgentGateway(
     isResourceCommand(prompt: string): boolean {
       const trimmed = prompt.trim();
       if (!trimmed.startsWith("/")) return false;
-      const cmd = trimmed.slice(1).split(/\s+/)[0] ?? "";
+      const rawCmd = trimmed.slice(1).split(/\s+/)[0] ?? "";
+      const cmd = rawCmd.startsWith("skill:")
+        ? rawCmd.slice("skill:".length)
+        : rawCmd;
       return cachedSkills.some((s) => s.name === cmd);
     },
 

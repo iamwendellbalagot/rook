@@ -1,6 +1,13 @@
 # Work Handoff Status
 
-## Current handoff — Native Tools v2 & telemetry upgrades (2026-12-06)
+## Current handoff — Native runtime hardening (skill expansion, parallel reads, TypeBox validation, threshold compaction, prompt cache) (2026-12-06)
+
+- **Skill expansion & prompt options (`src/runtime/skills-loader.ts`, `src/runtime/rook-agent-gateway.ts`, `src/runtime/agent-loop.ts`):** Added `expandSkillCommand` (`/skill-name` and `/skill:name`) injecting symlink-safe `SKILL.md` contents on `send()`, and passed `systemPromptOptions.skills` to `before_agent_start` for `execution-policy.ts`.
+- **Parallel read-only execution & TypeBox validation (`src/runtime/agent-loop.ts`, `src/runtime/tool-validation.ts`):** Partitioned consecutive read-only tool calls (`read`, `find`, `ls`, `rook_search`, `rook_map`, `rook_inspect`, `rook_code`, `rook_history`) into bounded concurrent batches (concurrency 6) while keeping mutating/shell/MCP tools serialized and preserving `toolResult` ordering; validated tool arguments against TypeBox schemas via `typebox/value` before `tool.execute`.
+- **Threshold compaction & cache retention (`src/runtime/llm-types.ts`, `src/runtime/pi-ai-adapter.ts`, `src/runtime/rook-agent-gateway.ts`):** Added proactive `"threshold"` compaction at 85% of `contextWindow` (`shouldCompactAtThreshold`) and forwarded `cacheRetention: "short"` through `PiAiRuntimeAdapter.stream()`.
+- **Validation:** `npm run typecheck`, `npm run build`, `npm run test:harness` (15 files, 92 passed), `vitest run tests/runtime/runtime-hardening.test.ts tests/runtime/fs-tools.test.ts tests/pi/bash-tool.test.ts` (21 passed, 1 platform-skipped).
+
+## Previous handoff — Native Tools v2 & telemetry upgrades (2026-12-06)
 
 - **File tools (`src/runtime/tools/fs-tools.ts`, `src/runtime/tools/file-state.ts`, `src/runtime/tools/syntax-check.ts`):**
   - `read`: 1-based line numbers (`N: `), 2,000-char per-line truncation, and session `(mtimeMs, sha256)` snapshot recording.
