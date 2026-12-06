@@ -1,6 +1,11 @@
 # Work Handoff Status
 
-## Current handoff — Fast read-only cached runtime for ephemeral Rook sessions (2026-12-07)
+## Current handoff — Updated Rook README header & tagline (2026-12-07)
+
+- **Updated `README.md`:** Replaced the `# Rook` text heading with the centered `assets/rook-oauth-page/rook-wordmark-dark.png` title image, centered the status badges, and replaced the opening tagline with direct plain-spoken copy.
+- **Validation:** Verified `npm run lint` (Prettier) and `git diff --check`.
+
+## Previous handoff — Fast read-only cached runtime for ephemeral Rook sessions (2026-12-07)
 
 - **Added `loadCachedWorkspaceMemoryRuntime` (`src/memory/{orientation,context}.ts`, `src/db/store.ts`, `src/protocol/stdio.ts`):** Added `RookStore.getRepositoryByCanonicalRoot`, optional read-only `store`/`repoId` support in `createScopedMemoryExtension`, and `params.ephemeral === true` handling on `--stdio` `initialize` so single-shot hosts (Inline Command, X-Ray, Diff Lens, AI Review, Skill/PR Drafters) load cached index/memory/orientation + `hostContext` guardrails in milliseconds with zero git spawns, zero file walks, and zero SQLite writes.
 - **Validation:** Verified `npm run lint`, `npm run typecheck`, `npm run build`, `npm run smoke`, focused Vitest (`tests/db/store.test.ts`, `tests/memory/`, `tests/protocol/stdio.test.ts`), and `git diff --check`.

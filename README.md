@@ -1,10 +1,24 @@
-# Rook
+<p align="center">
+  <img src="assets/rook-oauth-page/rook-wordmark-dark.png" width="240" alt="Rook" />
+</p>
 
-**A coding agent built for engineers — disciplined edits, explicit permissions, and verifiable runs.**
+<p align="center">
+  <strong>A terminal coding agent and JSON-RPC harness that knows your codebase, asks before touching files, and stops loops before they burn context.</strong>
+</p>
 
-[![Fast Check](https://github.com/iamwendellbalagot/rook/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/iamwendellbalagot/rook/actions/workflows/build.yml)
-[![npm](https://img.shields.io/npm/v/rook-agent?color=1f883d)](https://www.npmjs.com/package/rook-agent)
-[![License: MIT](https://img.shields.io/github/license/iamwendellbalagot/rook?color=222222)](LICENSE)
+<p align="center">
+  <a href="https://github.com/iamwendellbalagot/rook/actions/workflows/build.yml">
+    <img src="https://github.com/iamwendellbalagot/rook/actions/workflows/build.yml/badge.svg?branch=main" alt="Fast Check" />
+  </a>
+  <a href="https://www.npmjs.com/package/rook-agent">
+    <img src="https://img.shields.io/npm/v/rook-agent?color=1f883d" alt="npm" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/github/license/iamwendellbalagot/rook?color=222222" alt="MIT License" />
+  </a>
+</p>
+
+---
 
 Rook is a TypeScript coding agent and harness with its own native runtime, interactive terminal UI, and stdio JSON-RPC server (used as the embedded agent backend inside [Laplace](https://github.com/iamwendellbalagot/laplace)).
 
