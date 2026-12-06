@@ -612,9 +612,7 @@ describe("Rook stdio protocol v1", () => {
     h.send(rpc(2, "session/new"));
     await h.next((message) => message.id === 2);
     h.send(rpc(3, "session/prompt", { text: "Long run" }));
-    await vi.waitFor(() =>
-      expect(fixture.gateway.send).toHaveBeenCalledOnce(),
-    );
+    await vi.waitFor(() => expect(fixture.gateway.send).toHaveBeenCalledOnce());
     h.send(
       rpc(4, "session/prompt", {
         text: "Also check tests",
@@ -898,7 +896,12 @@ describe("Rook stdio protocol v1", () => {
       estimatedTokensAfter: 1200,
     }));
 
-    const h = harness(vi.fn(async () => fixture.gateway), process.cwd(), undefined, "build");
+    const h = harness(
+      vi.fn(async () => fixture.gateway),
+      process.cwd(),
+      undefined,
+      "build",
+    );
     h.send(rpc(1, "initialize", { protocolVersion: 1 }));
     const init = await h.next((m) => m.id === 1);
     expect(init.result).toMatchObject({
@@ -931,7 +934,9 @@ describe("Rook stdio protocol v1", () => {
     expect(fixture.gateway.setThinkingLevel).toHaveBeenCalledWith("high");
 
     // Compact RPC
-    h.send(rpc(6, "session/compact", { customInstructions: "keep error logs" }));
+    h.send(
+      rpc(6, "session/compact", { customInstructions: "keep error logs" }),
+    );
     const compactRes = await h.next((m) => m.id === 6);
     expect(compactRes.result).toMatchObject({
       tokensBefore: 5000,
@@ -952,7 +957,12 @@ describe("Rook stdio protocol v1", () => {
       async () => "Restored Rook's last edit to src/a.ts.",
     );
 
-    const h = harness(vi.fn(async () => fixture.gateway), process.cwd(), undefined, "build");
+    const h = harness(
+      vi.fn(async () => fixture.gateway),
+      process.cwd(),
+      undefined,
+      "build",
+    );
     h.send(rpc(1, "initialize", { protocolVersion: 1 }));
     const init = await h.next((m) => m.id === 1);
     expect(init.result).toMatchObject({ capabilities: { fileUndo: true } });

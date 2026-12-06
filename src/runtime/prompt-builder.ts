@@ -15,7 +15,8 @@ export function buildBaseSystemPrompt(options: {
   skills?: readonly LoadedSkill[];
 }): string {
   const toolLines = options.tools.map((tool) => {
-    const snippet = tool.promptSnippet || tool.description.split("\n")[0] || tool.label;
+    const snippet =
+      tool.promptSnippet || tool.description.split("\n")[0] || tool.label;
     return `- ${tool.name}: ${snippet}`;
   });
 
@@ -32,7 +33,8 @@ export function buildBaseSystemPrompt(options: {
 
   if (options.skills?.length) {
     const skillLines = options.skills.map(
-      (s) => `- ${s.name}${s.description ? `: ${s.description}` : ""} (${s.filePath})`,
+      (s) =>
+        `- ${s.name}${s.description ? `: ${s.description}` : ""} (${s.filePath})`,
     );
     sections.push(
       `Installed Rook skills (read the skill file when relevant to the user's request):\n${skillLines.join("\n")}`,

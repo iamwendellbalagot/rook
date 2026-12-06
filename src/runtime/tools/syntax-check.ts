@@ -20,10 +20,7 @@ const SCRIPT_KIND_BY_EXT: Record<string, ts.ScriptKind> = {
  * Never runs typechecking or blocks the write; returns concise syntax warnings
  * so the model can self-correct on the very next turn.
  */
-export function checkFileSyntax(
-  filePath: string,
-  content: string,
-): string[] {
+export function checkFileSyntax(filePath: string, content: string): string[] {
   if (Buffer.byteLength(content, "utf8") > MAX_SYNTAX_CHECK_BYTES) {
     return [];
   }

@@ -20,7 +20,11 @@ import type {
   SessionModelChangeEntry,
   SessionThinkingChangeEntry,
 } from "./types.js";
-import type { ForkPoint, SessionInfo, SessionMessage } from "../pi/agent-gateway.js";
+import type {
+  ForkPoint,
+  SessionInfo,
+  SessionMessage,
+} from "../pi/agent-gateway.js";
 import { getDefaultSessionsDir } from "./paths.js";
 
 const SESSION_FORMAT_VERSION = 3;
@@ -70,7 +74,13 @@ export class RookSessionStore implements SessionBranchReader {
       cwd,
       dir,
       true,
-      { type: "session", version: SESSION_FORMAT_VERSION, id, timestamp: now, cwd },
+      {
+        type: "session",
+        version: SESSION_FORMAT_VERSION,
+        id,
+        timestamp: now,
+        cwd,
+      },
       filePath,
     );
   }
@@ -307,7 +317,11 @@ export class RookSessionStore implements SessionBranchReader {
   /** Move the active leaf to the parent of `entryId` (forking before that user message). */
   forkBefore(entryId: string): { selectedText: string } {
     const target = this.entriesById.get(entryId);
-    if (!target || target.type !== "message" || target.message.role !== "user") {
+    if (
+      !target ||
+      target.type !== "message" ||
+      target.message.role !== "user"
+    ) {
       throw new Error(`Fork point not found: ${entryId}`);
     }
     this.leafId = target.parentId;
@@ -465,7 +479,9 @@ export class RookSessionStore implements SessionBranchReader {
 }
 
 function encodeSessionDir(cwd: string): string {
-  const safe = `--${resolve(cwd).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+  const safe = `--${resolve(cwd)
+    .replace(/^[/\\]/, "")
+    .replace(/[/\\:]/g, "-")}--`;
   return join(getDefaultSessionsDir(), safe);
 }
 

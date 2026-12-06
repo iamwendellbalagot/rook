@@ -216,7 +216,9 @@ export function inspectGitCommit(
   const trimmedSubject =
     subject.length > 48 ? `${subject.slice(0, 45)}…` : subject;
   return {
-    label: trimmedSubject ? `HEAD ${shortSha} (${trimmedSubject})` : `HEAD ${shortSha}`,
+    label: trimmedSubject
+      ? `HEAD ${shortSha} (${trimmedSubject})`
+      : `HEAD ${shortSha}`,
     changes: limitOutput(
       `Commit ${shortSha}: ${subject}\nFiles (${files.length}): ${files.join(", ")}\n\nDiff:\n${diff}`,
     ),
@@ -224,9 +226,12 @@ export function inspectGitCommit(
 }
 
 /** Inspect all commits on the current branch ahead of the base branch (filtering sensitive paths). */
-export function inspectGitBranchAhead(
-  cwd: string,
-): { label: string; changes: string; baseBranch: string; headBranch: string } | null {
+export function inspectGitBranchAhead(cwd: string): {
+  label: string;
+  changes: string;
+  baseBranch: string;
+  headBranch: string;
+} | null {
   const headBranch = safeGit(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]).trim();
   if (!headBranch) return null;
   const originHead = safeGit(cwd, [

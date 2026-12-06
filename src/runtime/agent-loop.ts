@@ -176,8 +176,12 @@ export class AgentLoop {
     });
     for (const injected of beforeStart.messages) {
       session.appendCustomMessage(injected.customType, injected.content, {
-        ...(injected.display !== undefined ? { display: injected.display } : {}),
-        ...(injected.details !== undefined ? { details: injected.details } : {}),
+        ...(injected.display !== undefined
+          ? { display: injected.display }
+          : {}),
+        ...(injected.details !== undefined
+          ? { details: injected.details }
+          : {}),
       });
     }
 
@@ -217,7 +221,10 @@ export class AgentLoop {
       }
 
       const rawMessages = session.buildContextMessages();
-      const messages = await this.config.extensions.emitContext(rawMessages, ctx);
+      const messages = await this.config.extensions.emitContext(
+        rawMessages,
+        ctx,
+      );
 
       const assistantMessage = await this.streamTurnWithRetry(
         model,
@@ -270,10 +277,7 @@ export class AgentLoop {
               type: "agent_before_settle",
               outcome: "completed",
               context: {
-                pendingMessages: [
-                  ...this.steeringQueue,
-                  ...this.followUpQueue,
-                ],
+                pendingMessages: [...this.steeringQueue, ...this.followUpQueue],
               },
             },
             ctx,
@@ -282,8 +286,12 @@ export class AgentLoop {
         if (continuations.length > 0 && !signal.aborted) {
           for (const entry of continuations) {
             session.appendCustomMessage(entry.customType, entry.content, {
-              ...(entry.display !== undefined ? { display: entry.display } : {}),
-              ...(entry.details !== undefined ? { details: entry.details } : {}),
+              ...(entry.display !== undefined
+                ? { display: entry.display }
+                : {}),
+              ...(entry.details !== undefined
+                ? { details: entry.details }
+                : {}),
             });
           }
           turnIndex++;
@@ -441,7 +449,8 @@ export class AgentLoop {
     );
 
     if (decision?.block) {
-      const reason = decision.reason ?? `Tool '${call.name}' was blocked by policy.`;
+      const reason =
+        decision.reason ?? `Tool '${call.name}' was blocked by policy.`;
       return {
         type: "tool_result",
         toolCallId: call.id,
@@ -459,7 +468,9 @@ export class AgentLoop {
         toolCallId: call.id,
         toolName: call.name,
         input: args,
-        content: [{ type: "text", text: `Unknown or inactive tool: ${call.name}` }],
+        content: [
+          { type: "text", text: `Unknown or inactive tool: ${call.name}` },
+        ],
         isError: true,
       };
     }
@@ -524,7 +535,9 @@ export class AgentLoop {
         toolName: call.name,
         input: args,
         content: rawResult.content,
-        ...(rawResult.details !== undefined ? { details: rawResult.details } : {}),
+        ...(rawResult.details !== undefined
+          ? { details: rawResult.details }
+          : {}),
         isError,
       },
       ctx,

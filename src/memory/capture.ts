@@ -2,10 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, open, realpath } from "node:fs/promises";
 import { constants } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import type {
-  ExtensionAPI,
-  InlineExtension,
-} from "../runtime/types.js";
+import type { ExtensionAPI, InlineExtension } from "../runtime/types.js";
 import {
   isSafeMemoryContent,
   type MemoryCaptureSettings,

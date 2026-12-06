@@ -464,7 +464,11 @@ describe("host tool permissions", () => {
     });
 
     // Glob in shell command requires approval and has rememberAllowed: false
-    const globRes = await policy.check("bash", { command: "cat .env*" }, "glob-test");
+    const globRes = await policy.check(
+      "bash",
+      { command: "cat .env*" },
+      "glob-test",
+    );
     expect(globRes.allowed).toBe(true);
     expect(requests[requests.length - 1]).toMatchObject({
       rememberAllowed: false,
@@ -472,7 +476,11 @@ describe("host tool permissions", () => {
     policy.finish("glob-test");
 
     // Destructive command git restore requires approval and has destructive: true and rememberAllowed: false
-    const restoreRes = await policy.check("bash", { command: "git restore src/main.ts" }, "restore-test");
+    const restoreRes = await policy.check(
+      "bash",
+      { command: "git restore src/main.ts" },
+      "restore-test",
+    );
     expect(restoreRes.allowed).toBe(true);
     expect(requests[requests.length - 1]).toMatchObject({
       destructive: true,
@@ -481,7 +489,11 @@ describe("host tool permissions", () => {
     policy.finish("restore-test");
 
     // Destructive rm -rf requires approval and has destructive: true
-    const rmRes = await policy.check("bash", { command: "rm -rf src" }, "rm-test");
+    const rmRes = await policy.check(
+      "bash",
+      { command: "rm -rf src" },
+      "rm-test",
+    );
     expect(rmRes.allowed).toBe(true);
     expect(requests[requests.length - 1]).toMatchObject({
       destructive: true,
@@ -490,12 +502,20 @@ describe("host tool permissions", () => {
     policy.finish("rm-test");
 
     // Safe npm run script is auto-allowed
-    const runTestRes = await policy.check("bash", { command: "pnpm run test" }, "run-test");
+    const runTestRes = await policy.check(
+      "bash",
+      { command: "pnpm run test" },
+      "run-test",
+    );
     expect(runTestRes.allowed).toBe(true);
     policy.finish("run-test");
 
     // Custom npm run script requires approval
-    const runCustomRes = await policy.check("bash", { command: "pnpm run deploy" }, "run-custom");
+    const runCustomRes = await policy.check(
+      "bash",
+      { command: "pnpm run deploy" },
+      "run-custom",
+    );
     expect(runCustomRes.allowed).toBe(true);
     expect(requests[requests.length - 1].command).toBe("pnpm run deploy");
     policy.finish("run-custom");
@@ -506,14 +526,22 @@ describe("host tool permissions", () => {
     const preCount = requests.length;
 
     // Safe read-only or build command with prompt needed should be auto-approved without prompting
-    const autoApprovedRes = await policy.check("bash", { command: "pnpm run deploy" }, "auto-approve-run");
+    const autoApprovedRes = await policy.check(
+      "bash",
+      { command: "pnpm run deploy" },
+      "auto-approve-run",
+    );
     expect(autoApprovedRes.allowed).toBe(true);
     expect(autoApprovedRes.autoApproved).toBe(true);
     expect(requests.length).toBe(preCount); // Handler not called!
     policy.finish("auto-approve-run");
 
     // BUT destructive command STILL triggers prompt and is NEVER auto-approved!
-    const autoDestructiveRes = await policy.check("bash", { command: "git reset --hard HEAD" }, "hard-reset");
+    const autoDestructiveRes = await policy.check(
+      "bash",
+      { command: "git reset --hard HEAD" },
+      "hard-reset",
+    );
     expect(autoDestructiveRes.allowed).toBe(true);
     expect(requests.length).toBe(preCount + 1); // Prompt was triggered!
     expect(requests[requests.length - 1]).toMatchObject({

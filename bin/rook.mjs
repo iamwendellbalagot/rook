@@ -13,10 +13,15 @@ if (existsSync(srcDir)) {
   const distMtime = existsSync(distEntry) ? statSync(distEntry).mtimeMs : 0;
   let maxSrcMtime = 0;
   try {
-    const entries = readdirSync(srcDir, { recursive: true, withFileTypes: true });
+    const entries = readdirSync(srcDir, {
+      recursive: true,
+      withFileTypes: true,
+    });
     for (const entry of entries) {
       if (entry.isFile()) {
-        const m = statSync(join(entry.parentPath || entry.path, entry.name)).mtimeMs;
+        const m = statSync(
+          join(entry.parentPath || entry.path, entry.name),
+        ).mtimeMs;
         if (m > maxSrcMtime) maxSrcMtime = m;
       }
     }

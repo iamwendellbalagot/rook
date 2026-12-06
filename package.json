@@ -14,14 +14,16 @@
     "rook": "bin/rook.mjs"
   },
   "files": [
+    "assets/rook-oauth-page/",
     "bin/",
     "dist/",
-    "docs/",
+    "scripts/patch-pi-oauth-page.mjs",
     "README.md",
     "models.example.json",
     "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
+    "postinstall": "node scripts/patch-pi-oauth-page.mjs",
     "prepack": "npm run build",
     "dev": "tsx src/cli.ts",
     "build": "node scripts/clean-dist.mjs && node scripts/patch-pi-oauth-page.mjs && tsc -p tsconfig.build.json",

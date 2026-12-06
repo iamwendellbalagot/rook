@@ -31,14 +31,20 @@ describe("Native Rook fs-tools v2", () => {
     const dir = await mkdtemp(join(tmpdir(), "rook-fs-read-"));
     dirs.push(dir);
     const longLine = "x".repeat(2500);
-    await writeFile(join(dir, "sample.txt"), `alpha\n${longLine}\ngamma\n`, "utf8");
+    await writeFile(
+      join(dir, "sample.txt"),
+      `alpha\n${longLine}\ngamma\n`,
+      "utf8",
+    );
 
     const { read } = toolsMap(dir);
     const res = await read.execute("r1", { path: "sample.txt" });
     const text = (res.content[0] as { text: string }).text;
 
     expect(text).toContain("1: alpha\n");
-    expect(text).toContain("2: " + "x".repeat(2000) + "… [line truncated, 2500 chars total]");
+    expect(text).toContain(
+      "2: " + "x".repeat(2000) + "… [line truncated, 2500 chars total]",
+    );
     expect(text).toContain("3: gamma");
   });
 
@@ -186,7 +192,11 @@ describe("Native Rook fs-tools v2", () => {
     await mkdir(join(dir, "src"), { recursive: true });
     await mkdir(join(dir, "ignored-dir"), { recursive: true });
     await writeFile(join(dir, "src", "keep.ts"), "export {};\n", "utf8");
-    await writeFile(join(dir, "ignored-dir", "skip.ts"), "export {};\n", "utf8");
+    await writeFile(
+      join(dir, "ignored-dir", "skip.ts"),
+      "export {};\n",
+      "utf8",
+    );
     await writeFile(join(dir, "debug.log"), "noise\n", "utf8");
 
     const { find } = toolsMap(dir);

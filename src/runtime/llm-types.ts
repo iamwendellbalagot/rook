@@ -6,7 +6,13 @@
  * requires replacing that adapter.
  */
 
-export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
+export type ThinkingLevel =
+  | "off"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh";
 
 export interface TextPart {
   type: "text";
@@ -145,6 +151,9 @@ export interface LlmStreamRequest {
 
 export interface RookLlmProviderAdapter {
   stream(request: LlmStreamRequest): AsyncIterable<LlmStreamChunk>;
-  isContextOverflowError(message: AssistantMessage, contextWindow: number): boolean;
+  isContextOverflowError(
+    message: AssistantMessage,
+    contextWindow: number,
+  ): boolean;
   isRetryableError(error: unknown): boolean;
 }

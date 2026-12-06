@@ -1,13 +1,14 @@
 import { execFile as execFileCallback } from "node:child_process";
-import {
-  mkdir,
-  readdir,
-  readFile,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import {
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { promisify } from "node:util";
 import { Type } from "typebox";
 import { defineTool, type RookToolDefinition } from "../types.js";
@@ -275,7 +276,9 @@ function applyHunk(
   displayPath: string,
 ): string {
   if (!oldText) {
-    throw new Error(`Invalid edit for ${displayPath}: oldText must not be empty.`);
+    throw new Error(
+      `Invalid edit for ${displayPath}: oldText must not be empty.`,
+    );
   }
   if (oldText === newText) {
     throw new Error(
@@ -375,7 +378,10 @@ export function createReadTool(
     }),
     execute: async (_id, params) => {
       const target = resolveToolPath(cwd, params.path);
-      const [buf, fileStat] = await Promise.all([readFile(target), stat(target)]);
+      const [buf, fileStat] = await Promise.all([
+        readFile(target),
+        stat(target),
+      ]);
       const ext = extname(target).toLowerCase();
       const mimeType = IMAGE_MIME[ext];
       if (mimeType) {
@@ -466,12 +472,14 @@ export function createEditTool(
     label: "Edit file",
     description:
       "Replace one or more exact substrings in a file atomically. Supply either (oldText, newText) for a single edit or edits=[{oldText, newText}, ...] for multi-hunk edits in one call.",
-    promptSnippet: "Make targeted single- or multi-hunk edits to an existing file.",
+    promptSnippet:
+      "Make targeted single- or multi-hunk edits to an existing file.",
     parameters: Type.Object({
       path: Type.String({ description: "Path to the file to edit." }),
       oldText: Type.Optional(
         Type.String({
-          description: "Exact text to find and replace (for single-hunk edits).",
+          description:
+            "Exact text to find and replace (for single-hunk edits).",
         }),
       ),
       newText: Type.Optional(
@@ -482,7 +490,9 @@ export function createEditTool(
       edits: Type.Optional(
         Type.Array(
           Type.Object({
-            oldText: Type.String({ description: "Exact text to find and replace." }),
+            oldText: Type.String({
+              description: "Exact text to find and replace.",
+            }),
             newText: Type.String({ description: "Replacement text." }),
           }),
           {
@@ -628,7 +638,10 @@ async function listGitFiles(
     );
     return stdout
       .split("\0")
-      .filter((entry) => entry.length > 0 && !entry.startsWith(".") && !entry.includes("/."));
+      .filter(
+        (entry) =>
+          entry.length > 0 && !entry.startsWith(".") && !entry.includes("/."),
+      );
   } catch {
     return undefined;
   }
@@ -643,10 +656,13 @@ export function createFindTool(cwd: string): RookToolDefinition {
     promptSnippet: "Find files matching a glob pattern.",
     parameters: Type.Object({
       pattern: Type.String({
-        description: "Glob pattern to match file paths (e.g. '*.ts', '**/*.test.ts').",
+        description:
+          "Glob pattern to match file paths (e.g. '*.ts', '**/*.test.ts').",
       }),
       path: Type.Optional(
-        Type.String({ description: "Directory to search in (default: workspace root)." }),
+        Type.String({
+          description: "Directory to search in (default: workspace root).",
+        }),
       ),
       limit: Type.Optional(
         Type.Integer({
@@ -741,7 +757,9 @@ export function createLsTool(cwd: string): RookToolDefinition {
     promptSnippet: "List files and directories at a path.",
     parameters: Type.Object({
       path: Type.Optional(
-        Type.String({ description: "Directory to list (default: workspace root)." }),
+        Type.String({
+          description: "Directory to list (default: workspace root).",
+        }),
       ),
       limit: Type.Optional(
         Type.Integer({

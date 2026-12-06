@@ -37,10 +37,7 @@ import type {
   RookModelDescriptor,
   ThinkingLevel,
 } from "./llm-types.js";
-import type {
-  ModelRegistryLike,
-  ProviderRegistrationConfig,
-} from "./types.js";
+import type { ModelRegistryLike, ProviderRegistrationConfig } from "./types.js";
 import type {
   ProviderAuthInteraction,
   ProviderAuthMethod,
@@ -157,7 +154,9 @@ export class PiAiRuntimeAdapter
 
   constructor(options: { agentDir?: string } = {}) {
     this.agentDir = options.agentDir ?? getAgentDir();
-    this.credentials = new FileCredentialStore(join(this.agentDir, "auth.json"));
+    this.credentials = new FileCredentialStore(
+      join(this.agentDir, "auth.json"),
+    );
     this.models = builtinModels({
       credentials: this.credentials,
       authContext: defaultProviderAuthContext(),
@@ -190,7 +189,8 @@ export class PiAiRuntimeAdapter
       };
       if (!parsed?.providers || typeof parsed.providers !== "object") return;
       for (const [providerId, config] of Object.entries(parsed.providers)) {
-        if (!providerId.trim() || !config || typeof config !== "object") continue;
+        if (!providerId.trim() || !config || typeof config !== "object")
+          continue;
         this.registerProvider(providerId, config);
       }
     } catch {
@@ -215,7 +215,9 @@ export class PiAiRuntimeAdapter
   async refresh(providerIds?: string[]): Promise<void> {
     await this.loadGlobalCustomProviders();
     await this.models.refresh(
-      providerIds ? { providers: providerIds, allowNetwork: true } : { allowNetwork: true },
+      providerIds
+        ? { providers: providerIds, allowNetwork: true }
+        : { allowNetwork: true },
     );
     await this.refreshAuthCache();
   }
@@ -224,7 +226,9 @@ export class PiAiRuntimeAdapter
     providerId: string,
     config: ProviderRegistrationConfig,
   ): void {
-    const apiName = (config.api ?? config.models?.[0]?.api ?? "openai-completions") as Api;
+    const apiName = (config.api ??
+      config.models?.[0]?.api ??
+      "openai-completions") as Api;
     const apiFactory =
       VALID_CUSTOM_APIS[apiName] ?? VALID_CUSTOM_APIS["openai-completions"]!;
     const rawModels = config.models ?? [];
@@ -271,10 +275,7 @@ export class PiAiRuntimeAdapter
                 };
               },
             }
-          : envApiKeyAuth(
-              `${config.name ?? providerId} API key`,
-              envVars,
-            ),
+          : envApiKeyAuth(`${config.name ?? providerId} API key`, envVars),
       },
       models: mappedModels,
       api: apiFactory(),
@@ -405,12 +406,17 @@ export class PiAiRuntimeAdapter
       .map((model) => toRookModelDescriptor(model));
   }
 
-  async getAvailableModels(providerId?: string): Promise<RookModelDescriptor[]> {
+  async getAvailableModels(
+    providerId?: string,
+  ): Promise<RookModelDescriptor[]> {
     const available = await this.models.getAvailable(providerId);
     return available.map((model) => toRookModelDescriptor(model));
   }
 
-  getModel(providerId: string, modelId: string): RookModelDescriptor | undefined {
+  getModel(
+    providerId: string,
+    modelId: string,
+  ): RookModelDescriptor | undefined {
     const model = this.models.getModel(providerId, modelId);
     return model ? toRookModelDescriptor(model) : undefined;
   }
@@ -454,8 +460,10 @@ export class PiAiRuntimeAdapter
     if (request.cacheRetention !== undefined) {
       streamOptions.cacheRetention = request.cacheRetention;
     }
-    if (request.maxTokens !== undefined) streamOptions.maxTokens = request.maxTokens;
-    if (request.sessionId !== undefined) streamOptions.sessionId = request.sessionId;
+    if (request.maxTokens !== undefined)
+      streamOptions.maxTokens = request.maxTokens;
+    if (request.sessionId !== undefined)
+      streamOptions.sessionId = request.sessionId;
     if (request.signal !== undefined) streamOptions.signal = request.signal;
     const eventStream = this.models.streamSimple(
       piModel,
@@ -525,7 +533,8 @@ export class PiAiRuntimeAdapter
   }
 
   isRetryableError(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : String(error ?? "");
+    const message =
+      error instanceof Error ? error.message : String(error ?? "");
     return isRetryableAssistantError({
       role: "assistant",
       content: [],
@@ -629,7 +638,9 @@ function fromPiAssistantMessage(msg: PiAssistantMessage): AssistantMessage {
       content.push({
         type: "thinking",
         thinking: part.thinking,
-        ...(part.thinkingSignature ? { signature: part.thinkingSignature } : {}),
+        ...(part.thinkingSignature
+          ? { signature: part.thinkingSignature }
+          : {}),
       });
     } else if (part.type === "toolCall") {
       content.push({

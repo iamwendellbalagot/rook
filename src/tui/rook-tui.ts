@@ -1354,7 +1354,10 @@ export function createRookTui(options: RookTuiOptions): RookTuiController {
         }
         case "/interrogate": {
           removeHome();
-          const rawArg = prompt.slice("/interrogate".length).trim().toLowerCase();
+          const rawArg = prompt
+            .slice("/interrogate".length)
+            .trim()
+            .toLowerCase();
           const parts = rawArg ? rawArg.split(/\s+/) : [];
           const formatStatus = () => {
             const current = options.gateway.getAutoInterrogate?.();

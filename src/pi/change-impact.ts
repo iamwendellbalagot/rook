@@ -54,7 +54,10 @@ export function createChangeImpactTool(
           tests.length && !broad
             ? [`npx vitest run ${tests.map(quoteShell).join(" ")}`]
             : broad
-              ? ["npm test", ...(sourceFiles.length ? ["npm run typecheck"] : [])]
+              ? [
+                  "npm test",
+                  ...(sourceFiles.length ? ["npm run typecheck"] : []),
+                ]
               : sourceFiles.length
                 ? ["npm run typecheck"]
                 : [];

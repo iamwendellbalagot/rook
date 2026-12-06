@@ -48,7 +48,9 @@ describe("workspace model providers", () => {
       "utf8",
     );
 
-    const runtime = new PiAiRuntimeAdapter({ agentDir: join(directory, "agent") });
+    const runtime = new PiAiRuntimeAdapter({
+      agentDir: join(directory, "agent"),
+    });
     const configuration = new WorkspaceModelConfiguration(runtime);
     await configuration.refresh(directory);
 

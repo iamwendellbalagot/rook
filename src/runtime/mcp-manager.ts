@@ -202,8 +202,11 @@ export class RookMcpManager {
         name: fullName,
         label: `${state.name}:${mcpTool.name}`,
         description:
-          mcpTool.description || `MCP tool ${mcpTool.name} on server ${state.name}.`,
-        parameters: normalizedSchema as unknown as ReturnType<typeof Type.Object>,
+          mcpTool.description ||
+          `MCP tool ${mcpTool.name} on server ${state.name}.`,
+        parameters: normalizedSchema as unknown as ReturnType<
+          typeof Type.Object
+        >,
         execute: async (_id, params, signal) => {
           if (!state.client || !state.connected) {
             throw new Error(`MCP server '${state.name}' is not connected.`);
@@ -250,10 +253,7 @@ export class RookMcpManager {
         query: Type.String({ minLength: 1, maxLength: 200 }),
       }),
       execute: async (_id, params) => {
-        const terms = params.query
-          .toLowerCase()
-          .split(/\s+/)
-          .filter(Boolean);
+        const terms = params.query.toLowerCase().split(/\s+/).filter(Boolean);
         const matches = [...this.registeredTools.values()]
           .filter((tool) => {
             const hay = `${tool.name} ${tool.description}`.toLowerCase();

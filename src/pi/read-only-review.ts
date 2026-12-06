@@ -177,10 +177,7 @@ export function buildAdversarialInterrogationPrompt(options: {
         ]
       : []),
     ...(receiptEvidence
-      ? [
-          "=== DETERMINISTIC VERIFICATION EVIDENCE ===",
-          receiptEvidence,
-        ]
+      ? ["=== DETERMINISTIC VERIFICATION EVIDENCE ===", receiptEvidence]
       : [
           "No deterministic verification receipt was supplied for this scope; note verification gaps if relevant.",
         ]),
@@ -277,7 +274,9 @@ export function shouldAutoFixInterrogation(
   );
 }
 
-export function buildInterrogationFixPrompt(result: InterrogationResult): string {
+export function buildInterrogationFixPrompt(
+  result: InterrogationResult,
+): string {
   const mustFix = result.defects.filter((d) => d.severity === "must_fix");
   const lines = mustFix.map((d, index) => {
     const loc = d.line ? `${d.file}:${d.line}` : d.file;

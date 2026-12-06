@@ -1,7 +1,4 @@
-import type {
-  ExtensionAPI,
-  InlineExtension,
-} from "../runtime/types.js";
+import type { ExtensionAPI, InlineExtension } from "../runtime/types.js";
 import type { ProjectRecipeHint } from "../repo/project-recipes.js";
 import type { PermissionMode } from "./agent-gateway.js";
 import {

@@ -1,5 +1,13 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 
 export interface LoadedSkill {
   name: string;
@@ -33,7 +41,9 @@ const MAX_SCAN_DEPTH = 4;
  * Native Rook SKILL.md discovery and frontmatter parser.
  * Replaces `loadSkillsFromDir` from `@earendil-works/pi-coding-agent`.
  */
-export function loadSkillsFromDir(options: LoadSkillsOptions): LoadSkillsResult {
+export function loadSkillsFromDir(
+  options: LoadSkillsOptions,
+): LoadSkillsResult {
   const skills: LoadedSkill[] = [];
   const diagnostics: SkillDiagnostic[] = [];
   const root = resolve(options.dir);
@@ -127,7 +137,10 @@ function scanDirectory(
 
 function isInside(target: string, root: string): boolean {
   const rel = relative(root, target);
-  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
+  return (
+    rel === "" ||
+    (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel))
+  );
 }
 
 function parseFrontmatter(content: string): {
@@ -199,7 +212,9 @@ export function expandSkillCommand(
     }
 
     let content = readFileSync(realFile, "utf8");
-    const stripped = content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "").trim();
+    const stripped = content
+      .replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "")
+      .trim();
     content = stripped || content.trim();
     if (Buffer.byteLength(content, "utf8") > MAX_SKILL_EXPAND_BYTES) {
       content = `${content.slice(0, MAX_SKILL_EXPAND_BYTES)}\n\n[Skill instructions truncated at 64 KiB.]`;

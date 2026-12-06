@@ -53,7 +53,10 @@ describe("Rook native runtime hardening", () => {
 
     const { skills } = loadSkillsFromDir({ dir, source: "rook-project" });
 
-    const expanded = expandSkillCommand("/audit-deps check package.json", skills);
+    const expanded = expandSkillCommand(
+      "/audit-deps check package.json",
+      skills,
+    );
     expect(expanded.skillName).toBe("audit-deps");
     expect(expanded.expanded).toContain('<skill name="audit-deps"');
     expect(expanded.expanded).toContain("1. Run audit.");
@@ -115,10 +118,30 @@ describe("Rook native runtime hardening", () => {
           const msg: AssistantMessage = {
             role: "assistant",
             content: [
-              { type: "toolCall", id: "r1", name: "read", arguments: { path: "a.ts" } },
-              { type: "toolCall", id: "r2", name: "read", arguments: { path: "b.ts" } },
-              { type: "toolCall", id: "r3", name: "read", arguments: { path: "c.ts" } },
-              { type: "toolCall", id: "e1", name: "edit", arguments: { path: "a.ts" } },
+              {
+                type: "toolCall",
+                id: "r1",
+                name: "read",
+                arguments: { path: "a.ts" },
+              },
+              {
+                type: "toolCall",
+                id: "r2",
+                name: "read",
+                arguments: { path: "b.ts" },
+              },
+              {
+                type: "toolCall",
+                id: "r3",
+                name: "read",
+                arguments: { path: "c.ts" },
+              },
+              {
+                type: "toolCall",
+                id: "e1",
+                name: "edit",
+                arguments: { path: "a.ts" },
+              },
             ],
             stopReason: "toolUse",
             timestamp: Date.now(),
@@ -293,7 +316,11 @@ describe("Rook native runtime hardening", () => {
       onEvent: (ev) => events.push(ev),
       shouldCompactBeforeTurn: async () => {
         compactedCount++;
-        events.push({ type: "compaction", phase: "start", reason: "threshold" });
+        events.push({
+          type: "compaction",
+          phase: "start",
+          reason: "threshold",
+        });
         events.push({ type: "compaction", phase: "end", reason: "threshold" });
         return true;
       },

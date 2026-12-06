@@ -292,7 +292,10 @@ function getOrCreateLanguageService(root: string, requestedFile: string) {
       const configPath = join(root, "tsconfig.json");
       const raw = readFileSync(configPath, "utf8");
       const config = JSON.parse(raw) as { compilerOptions?: unknown };
-      if (config.compilerOptions && typeof config.compilerOptions === "object") {
+      if (
+        config.compilerOptions &&
+        typeof config.compilerOptions === "object"
+      ) {
         const allowedOptions = Object.fromEntries(
           Object.entries(
             config.compilerOptions as Record<string, unknown>,
@@ -314,7 +317,10 @@ function getOrCreateLanguageService(root: string, requestedFile: string) {
             ].includes(key),
           ),
         );
-        const converted = ts.convertCompilerOptionsFromJson(allowedOptions, root);
+        const converted = ts.convertCompilerOptionsFromJson(
+          allowedOptions,
+          root,
+        );
         if (converted.errors.length === 0) {
           options = {
             ...converted.options,

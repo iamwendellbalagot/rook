@@ -1,9 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type {
-  ExtensionAPI,
-  InlineExtension,
-} from "../runtime/types.js";
+import type { ExtensionAPI, InlineExtension } from "../runtime/types.js";
 import type { PermissionMode } from "./agent-gateway.js";
 import type { RookPlaybook } from "./playbooks.js";
 import type { ProjectRecipeHint } from "../repo/project-recipes.js";

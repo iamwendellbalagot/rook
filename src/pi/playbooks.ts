@@ -280,7 +280,9 @@ export function createPlaybookTool(
             type: "text",
             text: [
               `Playbook '${playbook.name}' (${playbook.source}) activated and seeded into rook_todo (${tasks.length} steps):`,
-              ...tasks.map((task, idx) => `${idx + 1}. [${task.id}] ${task.title}`),
+              ...tasks.map(
+                (task, idx) => `${idx + 1}. [${task.id}] ${task.title}`,
+              ),
               "",
               "Rules:",
               playbook.rules,

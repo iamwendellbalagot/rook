@@ -9,10 +9,7 @@ import {
   resolve,
   sep,
 } from "node:path";
-import type {
-  ExtensionAPI,
-  InlineExtension,
-} from "../runtime/types.js";
+import type { ExtensionAPI, InlineExtension } from "../runtime/types.js";
 import type {
   PermissionDecision,
   PermissionMode,
@@ -330,7 +327,8 @@ export class ToolPolicy {
             if (
               (await isSafeWorkspaceShellCommand(
                 scan.argv[index] ?? [],
-                (operand, write) => this.canAccessOperand(rules, operand, write),
+                (operand, write) =>
+                  this.canAccessOperand(rules, operand, write),
               )) &&
               !rules.hasExplicitLayerRule("shell", entry, "ask") &&
               !rules.hasExplicitLayerRule("shell", command, "ask")
@@ -738,7 +736,11 @@ function isDestructiveShellCommand(
   argvList: string[][],
 ): boolean {
   if (/\b(?:rm\s+-[a-zA-Z]*[rR]|rm\s+--recursive)\b/.test(command)) return true;
-  if (/\b(?:sudo|su|doas|dd\s+|mkfs|chmod\s+-[a-zA-Z]*[rR]|chown\s+-[a-zA-Z]*[rR])\b/.test(command))
+  if (
+    /\b(?:sudo|su|doas|dd\s+|mkfs|chmod\s+-[a-zA-Z]*[rR]|chown\s+-[a-zA-Z]*[rR])\b/.test(
+      command,
+    )
+  )
     return true;
   for (const args of argvList) {
     if (!args.length) continue;
@@ -750,32 +752,46 @@ function isDestructiveShellCommand(
         if (!args.includes("--staged") || args.includes("--worktree"))
           return true;
       }
-      if (sub === "reset" && args.some((a) => a === "--hard" || a === "--merge"))
+      if (
+        sub === "reset" &&
+        args.some((a) => a === "--hard" || a === "--merge")
+      )
         return true;
-      if (sub === "clean" && args.some((a) => /^(?:-[a-zA-Z]*f|--force)/.test(a)))
+      if (
+        sub === "clean" &&
+        args.some((a) => /^(?:-[a-zA-Z]*f|--force)/.test(a))
+      )
         return true;
       if (
         sub === "push" &&
-        args.some((a) =>
-          a === "-f" ||
-          a === "--force" ||
-          a.startsWith("--force-with-lease") ||
-          a === "--delete",
+        args.some(
+          (a) =>
+            a === "-f" ||
+            a === "--force" ||
+            a.startsWith("--force-with-lease") ||
+            a === "--delete",
         )
       )
         return true;
       if (
         sub === "branch" &&
-        args.some((a) => a === "-D" || (a === "--delete" && args.includes("--force")))
+        args.some(
+          (a) => a === "-D" || (a === "--delete" && args.includes("--force")),
+        )
       )
         return true;
       if (
         (sub === "switch" || sub === "checkout") &&
-        args.some((a) => a === "-f" || a === "--force" || a === "--discard-changes")
+        args.some(
+          (a) => a === "-f" || a === "--force" || a === "--discard-changes",
+        )
       )
         return true;
     }
-    if (bin === "rm" && args.some((a) => /^-[a-zA-Z]*[rR]/.test(a) || a === "--recursive"))
+    if (
+      bin === "rm" &&
+      args.some((a) => /^-[a-zA-Z]*[rR]/.test(a) || a === "--recursive")
+    )
       return true;
   }
   return false;
@@ -1023,7 +1039,10 @@ async function isSafeWorkspaceShellCommand(
       return false;
     if (
       subcommand === "switch" &&
-      rest.some((arg) => arg === "-f" || arg === "--force" || arg === "--discard-changes")
+      rest.some(
+        (arg) =>
+          arg === "-f" || arg === "--force" || arg === "--discard-changes",
+      )
     )
       return false;
     if (

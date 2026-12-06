@@ -1,18 +1,31 @@
+import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, resolve } from "node:path";
 
 const EXPECTED_PI_VERSION = "1.5.2";
-const PACKAGE_ROOT = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "../node_modules/@earendil-works/pi-ai",
-);
-const PACKAGE_JSON = resolve(PACKAGE_ROOT, "package.json");
-const OAUTH_PAGE_MODULE = resolve(PACKAGE_ROOT, "dist/utils/oauth-page.js");
 const DESIGN_ROOT = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../assets/rook-oauth-page",
 );
+
+function findPiAiOAuthModule() {
+  const oauthPageModule = fileURLToPath(
+    import.meta.resolve("@earendil-works/pi-ai/utils/oauth-page"),
+  );
+  let dir = dirname(oauthPageModule);
+  while (true) {
+    const candidate = resolve(dir, "package.json");
+    if (existsSync(candidate)) {
+      return { packageJsonPath: candidate, oauthPageModule };
+    }
+    const parent = dirname(dir);
+    if (parent === dir) {
+      throw new Error("Could not locate @earendil-works/pi-ai package root.");
+    }
+    dir = parent;
+  }
+}
 const START_MARKER = "function renderPage(options) {";
 const END_MARKER = "\nexport function oauthSuccessHtml(";
 
@@ -153,16 +166,17 @@ export function patchPiOAuthPageModule(source, design) {
 }
 
 export async function patchInstalledPiOAuthPage() {
-  const packageInfo = JSON.parse(await readFile(PACKAGE_JSON, "utf8"));
+  const { packageJsonPath, oauthPageModule } = findPiAiOAuthModule();
+  const packageInfo = JSON.parse(await readFile(packageJsonPath, "utf8"));
   if (packageInfo.version !== EXPECTED_PI_VERSION) {
     throw new Error(
       `Rook's OAuth-page patch targets @earendil-works/pi-ai ${EXPECTED_PI_VERSION}, but found ${packageInfo.version}. Review the patch before upgrading Pi.`,
     );
   }
-  const source = await readFile(OAUTH_PAGE_MODULE, "utf8");
+  const source = await readFile(oauthPageModule, "utf8");
   const design = await loadRookOAuthDesign();
   const result = patchPiOAuthPageModule(source, design);
-  if (result.changed) await writeFile(OAUTH_PAGE_MODULE, result.source);
+  if (result.changed) await writeFile(oauthPageModule, result.source);
 }
 
 if (

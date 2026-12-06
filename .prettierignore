@@ -1,1 +1,4 @@
-tui_references/
+dist/
+coverage/
+evals/
+node_modules/

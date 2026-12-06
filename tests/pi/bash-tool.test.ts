@@ -10,7 +10,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createRookBashTool } from "../../src/pi/bash-tool.js";
+import { createNativeBashTool as createRookBashTool } from "../../src/runtime/tools/bash-tool.js";
 import { shellTimeout } from "../../src/policy/shell-limits.js";
 import {
   createSandboxCommand,

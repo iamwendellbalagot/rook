@@ -223,7 +223,11 @@ export function shouldCompactAtThreshold(
   contextWindow: number | undefined,
   ratio = DEFAULT_COMPACTION_THRESHOLD_RATIO,
 ): boolean {
-  if (tokens === null || !contextWindow || contextWindow < MIN_COMPACTION_CONTEXT_WINDOW) {
+  if (
+    tokens === null ||
+    !contextWindow ||
+    contextWindow < MIN_COMPACTION_CONTEXT_WINDOW
+  ) {
     return false;
   }
   return tokens >= Math.floor(contextWindow * ratio);
@@ -314,9 +318,14 @@ export async function createRookAgentGateway(
   let autoApprove = options.autoApprove ?? false;
   policy.setAutoApprove(autoApprove);
   const taskState = new TaskState();
-  await taskState.bind(cwd, session.getSessionId(), session.getBranch(), (snap) => {
-    session.appendCustomEntry(TASK_STATE_SESSION_ENTRY, snap);
-  });
+  await taskState.bind(
+    cwd,
+    session.getSessionId(),
+    session.getBranch(),
+    (snap) => {
+      session.appendCustomEntry(TASK_STATE_SESSION_ENTRY, snap);
+    },
+  );
   const backgroundJobs = new BackgroundJobs(cwd);
 
   // MCP manager
@@ -418,7 +427,9 @@ export async function createRookAgentGateway(
     description: formatSubagentToolDescription(subagents),
     parameters: Type.Object({
       agent: Type.String({ description: "Subagent profile name." }),
-      task: Type.String({ description: "Focused read-only task for the subagent." }),
+      task: Type.String({
+        description: "Focused read-only task for the subagent.",
+      }),
     }),
     execute: async (_id, params) => {
       const result = await runSubagentInternal(params.agent, params.task);
@@ -446,7 +457,8 @@ export async function createRookAgentGateway(
 
   const getActiveToolNames = (): string[] => {
     if (options.pilotRunGuard) return [...options.pilotRunGuard.allowedTools];
-    const mcpNames = options.mcpAccess !== false ? mcpManager.getToolNames() : [];
+    const mcpNames =
+      options.mcpAccess !== false ? mcpManager.getToolNames() : [];
     if (options.readOnlyTools) {
       return [
         ...options.readOnlyTools.filter((n) => PLAN_TOOLS.includes(n)),
@@ -587,7 +599,8 @@ export async function createRookAgentGateway(
 
       // Keep the most recent 4 entries verbatim if available
       const branch = session.getBranch();
-      const firstKept = branch.length > 6 ? branch[branch.length - 4]?.id : undefined;
+      const firstKept =
+        branch.length > 6 ? branch[branch.length - 4]?.id : undefined;
 
       session.appendCompaction(summary, {
         ...(firstKept ? { firstKeptEntryId: firstKept } : {}),
@@ -599,7 +612,9 @@ export async function createRookAgentGateway(
         },
       });
 
-      const estimatedTokensAfter = estimateTokens(session.buildContextMessages());
+      const estimatedTokensAfter = estimateTokens(
+        session.buildContextMessages(),
+      );
       lastInputTokens = estimatedTokensAfter;
       if (activeModel) {
         const percent =
@@ -680,7 +695,10 @@ export async function createRookAgentGateway(
         if (activeModel) {
           const percent =
             activeModel.contextWindow > 0
-              ? Math.min(100, Math.round((input / activeModel.contextWindow) * 100))
+              ? Math.min(
+                  100,
+                  Math.round((input / activeModel.contextWindow) * 100),
+                )
               : null;
           emit({
             type: "context_usage",
@@ -744,7 +762,10 @@ export async function createRookAgentGateway(
       if (found) activeModel = found;
     }
     const savedThinking = session.getLastThinkingLevel();
-    if (savedThinking && THINKING_LEVELS.includes(savedThinking as ThinkingLevel)) {
+    if (
+      savedThinking &&
+      THINKING_LEVELS.includes(savedThinking as ThinkingLevel)
+    ) {
       thinkingLevel = savedThinking as ThinkingLevel;
     }
   };
@@ -1013,7 +1034,10 @@ export async function createRookAgentGateway(
       if (!trimmed) {
         const states = mcpManager.getServerStates();
         if (states.length === 0) {
-          notices.push({ level: "info", message: "No MCP servers configured." });
+          notices.push({
+            level: "info",
+            message: "No MCP servers configured.",
+          });
         } else {
           for (const state of states) {
             const statusText = state.error
@@ -1044,8 +1068,7 @@ export async function createRookAgentGateway(
         } catch (error) {
           notices.push({
             level: "error",
-            message:
-              error instanceof Error ? error.message : String(error),
+            message: error instanceof Error ? error.message : String(error),
           });
         }
         return { notices };
@@ -1070,8 +1093,7 @@ export async function createRookAgentGateway(
         } catch (error) {
           notices.push({
             level: "error",
-            message:
-              error instanceof Error ? error.message : String(error),
+            message: error instanceof Error ? error.message : String(error),
           });
         }
         return { notices };
@@ -1089,17 +1111,25 @@ export async function createRookAgentGateway(
     },
 
     async fork(entryId: string): Promise<void> {
-      await extensions.emitSessionLifecycle("session_before_fork", makeExtCtx());
+      await extensions.emitSessionLifecycle(
+        "session_before_fork",
+        makeExtCtx(),
+      );
       session.forkBefore(entryId);
       await restoreFromSession();
     },
 
-    async compact(customInstructions?: string): Promise<SessionCompactionResult> {
+    async compact(
+      customInstructions?: string,
+    ): Promise<SessionCompactionResult> {
       return compactSession(customInstructions, "manual");
     },
 
     async newSession(): Promise<void> {
-      await extensions.emitSessionLifecycle("session_before_switch", makeExtCtx());
+      await extensions.emitSessionLifecycle(
+        "session_before_switch",
+        makeExtCtx(),
+      );
       session = options.ephemeralSession
         ? RookSessionStore.inMemory(cwd)
         : RookSessionStore.create(cwd, options.sessionDir);
@@ -1113,7 +1143,10 @@ export async function createRookAgentGateway(
     },
 
     async resumeSession(path: string): Promise<void> {
-      await extensions.emitSessionLifecycle("session_before_switch", makeExtCtx());
+      await extensions.emitSessionLifecycle(
+        "session_before_switch",
+        makeExtCtx(),
+      );
       session = RookSessionStore.open(path, cwd);
       fileTracker.clear();
       await restoreFromSession();
@@ -1135,9 +1168,7 @@ export async function createRookAgentGateway(
     },
 
     getPlythStats(): SessionPredictionStats {
-      return plythCounter
-        ? plythCounter.snapshot()
-        : emptyPredictionStats();
+      return plythCounter ? plythCounter.snapshot() : emptyPredictionStats();
     },
 
     getPlythMode() {
@@ -1252,7 +1283,9 @@ export async function createRookAgentGateway(
         lastBuildBoundary,
         reviewOptions.paths,
       );
-      const diffText = changeReq ? changeReq.changes : inspectGitWorkspace(root);
+      const diffText = changeReq
+        ? changeReq.changes
+        : inspectGitWorkspace(root);
       const files = reviewOptions.paths ?? changedRepoFiles(root);
       const promptText = buildReadOnlyReviewPrompt(
         diffText,
@@ -1287,7 +1320,15 @@ export async function createRookAgentGateway(
     async exploreReadOnly(task: string): Promise<string> {
       const result = await runIsolatedPrompt(
         `Explore the repository in read-only mode to answer:\n\n${task}`,
-        ["read", "find", "ls", "rook_search", "rook_map", "rook_code", "rook_inspect"],
+        [
+          "read",
+          "find",
+          "ls",
+          "rook_search",
+          "rook_map",
+          "rook_code",
+          "rook_inspect",
+        ],
       );
       return result.text;
     },
@@ -1295,7 +1336,15 @@ export async function createRookAgentGateway(
     async architectReadOnly(task: string): Promise<string> {
       const result = await runIsolatedPrompt(
         `Produce a concrete, read-only architectural and implementation proposal (do not edit files) for:\n\n${task}`,
-        ["read", "find", "ls", "rook_search", "rook_map", "rook_code", "rook_inspect"],
+        [
+          "read",
+          "find",
+          "ls",
+          "rook_search",
+          "rook_map",
+          "rook_code",
+          "rook_inspect",
+        ],
       );
       return result.text;
     },
@@ -1423,8 +1472,14 @@ async function pickInitialModel(
 
 function discoverRookSkills(cwd: string): LoadedSkill[] {
   const dirs = getRookSkillDirectories(cwd);
-  const project = loadSkillsFromDir({ dir: dirs.project, source: "rook-project" }).skills;
-  const global = loadSkillsFromDir({ dir: dirs.global, source: "rook-global" }).skills;
+  const project = loadSkillsFromDir({
+    dir: dirs.project,
+    source: "rook-project",
+  }).skills;
+  const global = loadSkillsFromDir({
+    dir: dirs.global,
+    source: "rook-global",
+  }).skills;
   const seen = new Set<string>();
   const merged: LoadedSkill[] = [];
   for (const skill of [...project, ...global]) {
@@ -1456,8 +1511,14 @@ async function generateRookCompactionSummary(params: {
   customInstructions?: string;
 }): Promise<string> {
   const lines: string[] = [];
-  if (params.task.goal || params.task.remaining.length || params.task.blockers.length) {
-    lines.push(`Active task (${params.task.status}): ${params.task.goal || "(unspecified)"}`);
+  if (
+    params.task.goal ||
+    params.task.remaining.length ||
+    params.task.blockers.length
+  ) {
+    lines.push(
+      `Active task (${params.task.status}): ${params.task.goal || "(unspecified)"}`,
+    );
     if (params.task.decisions.length) {
       lines.push(`Decisions: ${params.task.decisions.join("; ")}`);
     }

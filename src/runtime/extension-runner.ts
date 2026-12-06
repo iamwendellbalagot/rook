@@ -60,7 +60,8 @@ export class ExtensionRunner {
   private getHandlers<K extends ExtensionEventName>(
     event: K,
   ): readonly ExtensionEventHandler<K>[] {
-    return (this.handlers.get(event) ?? []) as unknown as ExtensionEventHandler<K>[];
+    return (this.handlers.get(event) ??
+      []) as unknown as ExtensionEventHandler<K>[];
   }
 
   async emitSessionLifecycle(

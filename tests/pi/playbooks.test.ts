@@ -55,10 +55,18 @@ describe("Rook engineering playbooks", () => {
       status: "in_progress",
     });
     expect(seeded[1]?.status).toBe("pending");
-    expect(JSON.stringify(result)).toContain("Reproduce failure before editing");
+    expect(JSON.stringify(result)).toContain(
+      "Reproduce failure before editing",
+    );
 
     await expect(
-      tool.execute("pb-bad", { name: "nope" }, undefined, undefined, {} as never),
+      tool.execute(
+        "pb-bad",
+        { name: "nope" },
+        undefined,
+        undefined,
+        {} as never,
+      ),
     ).rejects.toThrow("Unknown playbook 'nope'");
   });
 

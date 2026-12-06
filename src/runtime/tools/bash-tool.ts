@@ -228,7 +228,10 @@ export function truncateHeadAndTail(text: string): {
   }
 
   const tailMinIndex = head.length;
-  const tailStartCandidate = Math.max(tailMinIndex, lines.length - MAX_TAIL_LINES);
+  const tailStartCandidate = Math.max(
+    tailMinIndex,
+    lines.length - MAX_TAIL_LINES,
+  );
   const tail: string[] = [];
   let tailBytes = 0;
   for (let i = lines.length - 1; i >= tailStartCandidate; i--) {
@@ -271,5 +274,7 @@ export function truncateHeadAndTail(text: string): {
 
 function capBashLine(line: string, maxBytes: number): string {
   if (Buffer.byteLength(line, "utf8") <= maxBytes) return line;
-  return `${Buffer.from(line, "utf8").subarray(0, maxBytes - 64).toString("utf8")}… [line truncated]`;
+  return `${Buffer.from(line, "utf8")
+    .subarray(0, maxBytes - 64)
+    .toString("utf8")}… [line truncated]`;
 }

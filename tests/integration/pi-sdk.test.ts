@@ -218,12 +218,13 @@ describe("Native Rook runtime integration", () => {
 
     await loop.runPrompt("Read hello.txt");
 
-    expect(events.some((e) => e.type === "tool_started" && e.name === "read")).toBe(
-      true,
-    );
+    expect(
+      events.some((e) => e.type === "tool_started" && e.name === "read"),
+    ).toBe(true);
     expect(
       events.some(
-        (e) => e.type === "tool_finished" && e.id === "tc-1" && e.status === "ok",
+        (e) =>
+          e.type === "tool_finished" && e.id === "tc-1" && e.status === "ok",
       ),
     ).toBe(true);
     expect(

@@ -13,7 +13,11 @@ export interface TrackedFileSnapshot {
 export class FileReadTracker {
   private readonly snapshots = new Map<string, TrackedFileSnapshot>();
 
-  record(resolvedPath: string, content: string | Buffer, mtimeMs: number): void {
+  record(
+    resolvedPath: string,
+    content: string | Buffer,
+    mtimeMs: number,
+  ): void {
     this.snapshots.set(resolvedPath, {
       mtimeMs,
       hash: sha256(content),
