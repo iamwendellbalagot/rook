@@ -476,11 +476,7 @@ export async function createRookAgentGateway(
     extensions.register(options.memoryCapture.createExtension());
   }
 
-  if (
-    options.scopedMemoryFactory &&
-    !options.ephemeralSession &&
-    !options.isolatedEvaluation
-  ) {
+  if (options.scopedMemoryFactory && !options.isolatedEvaluation) {
     extensions.register(
       options.scopedMemoryFactory((ids) => {
         lastSuppliedMemoryIds = ids;
@@ -631,9 +627,7 @@ export async function createRookAgentGateway(
         cwd,
         tools: getActiveToolDefinitions(),
         skills: cachedSkills,
-        ...(options.workspaceOrientation &&
-        !options.ephemeralSession &&
-        !options.isolatedEvaluation
+        ...(options.workspaceOrientation && !options.isolatedEvaluation
           ? { workspaceOrientation: options.workspaceOrientation }
           : {}),
       }),
