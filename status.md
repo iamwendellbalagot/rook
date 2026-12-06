@@ -1,6 +1,10 @@
 # Work Handoff Status
 
-## Current handoff — Internal module cleanup (`src/protocol/`, `src/runtime/`, `src/tui/`) (2026-12-06)
+## Current handoff — `agents.md` repository editing & focused-testing guide (2026-12-06)
+
+- **Repository instructions (`agents.md`):** Clarified focused-testing rules (create/run only the tests necessary for changed files and features; avoid unrelated full suites) and added architecture & editing guidance covering `src/runtime/` (`pi-ai-adapter.ts` isolation, gateway/tool loop boundaries), `src/protocol/` compatibility with `../laplace`, `src/tui/` component/formatter split, tarball/OAuth asset packaging, SQLite ABI note, and preserved harness direction.
+
+## Previous handoff — Internal module cleanup (`src/protocol/`, `src/runtime/`, `src/tui/`) (2026-12-06)
 
 - **Protocol & runtime helpers (`src/protocol/stdio-helpers.ts`, `src/runtime/gateway-helpers.ts`):** Extracted JSON-RPC helper types, model/auth record formatters, error redaction, compaction threshold/summary helpers, skill discovery, loop guard, and PLYTH empty stats out of `stdio.ts` (`1,433` -> `1,304` lines) and `rook-agent-gateway.ts` (`1,603` -> `1,417` lines), keeping all exports compatible.
 - **TUI components & formatters (`src/tui/components.ts`, `src/tui/formatters.ts`):** Extracted shared modal/list/header/shortcut/permission panel components and formatting utilities out of `rook-tui.ts` (`2,958` -> `2,212` lines).
