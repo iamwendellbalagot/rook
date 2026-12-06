@@ -493,15 +493,16 @@ export interface HostContextData {
 }
 
 export interface ScopedMemoryExtensionOptions {
-  store: Pick<
+  store?: Pick<
     RookStore,
     "listMemories" | "recordMemoryOutcome" | "getMemoryCaptureSettings"
   >;
-  repoId: string;
+  repoId?: string;
   root: string;
   codebaseIndex?: CodebaseIndex;
   statCache?: StatHashCache;
   hostContext?: HostContextData;
+  readOnly?: boolean;
   onSupplied?: (memoryIds: readonly string[]) => void;
 }
 
@@ -559,9 +560,10 @@ export function createScopedMemoryExtension(
       });
 
       pi.on("tool_result", async (event) => {
-        const optedOut = options.store.getMemoryCaptureSettings(
-          options.repoId,
-        ).optedOut;
+        const hasStore = Boolean(options.store && options.repoId);
+        const optedOut = hasStore
+          ? options.store!.getMemoryCaptureSettings(options.repoId!).optedOut
+          : true;
 
         if (
           FILE_INSPECTION_TOOLS.has(event.toolName) &&
@@ -613,10 +615,10 @@ export function createScopedMemoryExtension(
             );
           }
 
-          if (!optedOut) {
+          if (hasStore && !optedOut) {
             const matches = await findMatchingPathMemories(
-              options.store,
-              options.repoId,
+              options.store!,
+              options.repoId!,
               options.root,
               relPath,
               statCache,
@@ -624,7 +626,9 @@ export function createScopedMemoryExtension(
             for (const memory of matches.slice(0, 2)) {
               lines.push(`Note: ${truncateInline(memory.body, 150)}`);
               suppliedIds.push(memory.id);
-              options.store.recordMemoryOutcome(memory.id, "hit");
+              if (!options.readOnly) {
+                options.store!.recordMemoryOutcome(memory.id, "hit");
+              }
             }
           }
 
@@ -647,7 +651,7 @@ export function createScopedMemoryExtension(
             lastErrorDelivery = undefined;
             return;
           }
-          if (optedOut) return;
+          if (!hasStore || optedOut) return;
 
           const output = event.content
             .filter((part) => part.type === "text")
@@ -656,12 +660,13 @@ export function createScopedMemoryExtension(
           const { fingerprint } = extractErrorSignature(output);
 
           if (
+            !options.readOnly &&
             lastErrorDelivery &&
             lastErrorDelivery.fingerprint === fingerprint &&
             !penalizedThisSession.has(lastErrorDelivery.memoryId)
           ) {
             penalizedThisSession.add(lastErrorDelivery.memoryId);
-            options.store.recordMemoryOutcome(
+            options.store!.recordMemoryOutcome(
               lastErrorDelivery.memoryId,
               "miss",
             );
@@ -670,8 +675,8 @@ export function createScopedMemoryExtension(
           if (injectedErrors.has(fingerprint)) return;
 
           const match = await findMatchingErrorMemory(
-            options.store,
-            options.repoId,
+            options.store!,
+            options.repoId!,
             options.root,
             fingerprint,
             statCache,
@@ -680,7 +685,9 @@ export function createScopedMemoryExtension(
 
           injectedErrors.add(fingerprint);
           lastErrorDelivery = { memoryId: match.id, fingerprint };
-          options.store.recordMemoryOutcome(match.id, "hit");
+          if (!options.readOnly) {
+            options.store!.recordMemoryOutcome(match.id, "hit");
+          }
           options.onSupplied?.([match.id]);
 
           const block = `<rook_memory scope="error">\n${escapeXml(

@@ -1,10 +1,14 @@
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { RookStore, type MemoryEntry } from "../db/store.js";
+import {
+  defaultDatabasePath,
+  RookStore,
+  type MemoryEntry,
+} from "../db/store.js";
 import type { InlineExtension } from "../runtime/types.js";
 import { resolveWorkspace, type WorkspaceContext } from "../repo/workspace.js";
 import { MemoryCaptureManager } from "./capture.js";
-import { syncCodebaseIndex, type CodebaseIndex } from "./codebase-index.js";
+import { CodebaseIndex, syncCodebaseIndex } from "./codebase-index.js";
 import {
   createScopedMemoryExtension,
   type HostContextData,
@@ -160,6 +164,81 @@ function sanitizeInline(value: string): string {
     .replace(/[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export interface CachedWorkspaceMemoryRuntime {
+  store?: RookStore;
+  codebaseIndex?: CodebaseIndex;
+  workspaceOrientation: string;
+  createScopedExtension: (
+    onSupplied?: (ids: readonly string[]) => void,
+  ) => InlineExtension;
+}
+
+/**
+ * Fast, read-only runtime loader for ephemeral sessions (Inline Command,
+ * X-Ray, Diff Lens, AI Review, Skill/PR Drafters). Reads existing SQLite
+ * codebase index and memories without spawning git or walking the filesystem,
+ * while still building orientation and serving host annotations/pinned links.
+ */
+export async function loadCachedWorkspaceMemoryRuntime(options: {
+  cwd: string;
+  hostContext?: HostContextData;
+}): Promise<CachedWorkspaceMemoryRuntime> {
+  const canonicalRoot = await realpath(options.cwd).catch(() => options.cwd);
+  let store: RookStore | undefined;
+  let repoId: string | undefined;
+  let codebaseIndex: CodebaseIndex | undefined;
+  let pinnedMemories: MemoryEntry[] = [];
+
+  try {
+    const dbPath = defaultDatabasePath();
+    const dbInfo = await lstat(dbPath).catch(() => undefined);
+    if (dbInfo?.isFile()) {
+      store = await RookStore.open(dbPath);
+      const repo = store.getRepositoryByCanonicalRoot(canonicalRoot);
+      if (repo) {
+        repoId = repo.id;
+        const files = store.getIndexedFiles(repo.id);
+        const coChanges = store.listCoChanges(repo.id);
+        if (files.length > 0 || coChanges.length > 0) {
+          codebaseIndex = new CodebaseIndex(files, coChanges);
+        }
+        pinnedMemories = store.listMemories(repo.id);
+      } else {
+        store.close();
+        store = undefined;
+      }
+    }
+
+    const workspaceOrientation = await buildWorkspaceOrientation({
+      cwd: canonicalRoot,
+      ...(codebaseIndex ? { index: codebaseIndex } : {}),
+      pinnedMemories,
+      ...(options.hostContext?.annotations
+        ? { hostAnnotations: options.hostContext.annotations }
+        : {}),
+    });
+
+    return {
+      ...(store ? { store } : {}),
+      ...(codebaseIndex ? { codebaseIndex } : {}),
+      workspaceOrientation,
+      createScopedExtension: (onSupplied) =>
+        createScopedMemoryExtension({
+          ...(store ? { store } : {}),
+          ...(repoId ? { repoId } : {}),
+          root: canonicalRoot,
+          ...(codebaseIndex ? { codebaseIndex } : {}),
+          ...(options.hostContext ? { hostContext: options.hostContext } : {}),
+          readOnly: true,
+          ...(onSupplied ? { onSupplied } : {}),
+        }),
+    };
+  } catch (error) {
+    store?.close();
+    throw error;
+  }
 }
 
 export interface WorkspaceMemoryRuntime {

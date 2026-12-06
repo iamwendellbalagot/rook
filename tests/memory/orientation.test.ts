@@ -3,8 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { MemoryEntry } from "../../src/db/store.js";
+import type { ExtensionAPI, ToolResultEvent } from "../../src/runtime/types.js";
 import { CodebaseIndex } from "../../src/memory/codebase-index.js";
-import { buildWorkspaceOrientation } from "../../src/memory/orientation.js";
+import {
+  buildWorkspaceOrientation,
+  loadCachedWorkspaceMemoryRuntime,
+} from "../../src/memory/orientation.js";
 
 const tempDirs: string[] = [];
 
@@ -93,5 +97,63 @@ describe("buildWorkspaceOrientation", () => {
     expect(orientation).toContain("Pinned rule 2");
     expect(orientation).not.toContain("Pinned rule 3");
     expect(elapsedMs).toBeLessThan(100);
+  });
+
+  it("loadCachedWorkspaceMemoryRuntime serves hostContext without creating state.sqlite on unindexed repos", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rook-ephem-"));
+    const rookHome = await mkdtemp(join(tmpdir(), "rook-home-empty-"));
+    tempDirs.push(root, rookHome);
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ name: "fast", scripts: { test: "vitest" } }),
+    );
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src/index.ts"), "export const v = 1;\n");
+
+    const prev = process.env.ROOK_HOME;
+    process.env.ROOK_HOME = rookHome;
+    try {
+      const start = performance.now();
+      const rt = await loadCachedWorkspaceMemoryRuntime({
+        cwd: root,
+        hostContext: {
+          annotations: [
+            {
+              targetKind: "file",
+              targetKey: "src/index.ts",
+              summary: "Main entrypoint",
+            },
+          ],
+          pinnedLinks: [],
+        },
+      });
+      const elapsed = performance.now() - start;
+
+      expect(rt.store).toBeUndefined();
+      expect(rt.workspaceOrientation).toContain("package.json: test");
+      expect(elapsed).toBeLessThan(50);
+
+      let toolResultHandler: ((ev: unknown) => unknown) | undefined;
+      const ext = rt.createScopedExtension();
+      if (typeof ext !== "function") {
+        ext.factory({
+          on: (name: string, cb: (ev: unknown) => unknown) => {
+            if (name === "tool_result") toolResultHandler = cb;
+          },
+        } as unknown as ExtensionAPI);
+      }
+      const res = (await toolResultHandler?.({
+        type: "tool_result",
+        toolCallId: "t1",
+        toolName: "read",
+        input: { path: "src/index.ts" },
+        content: [{ type: "text", text: "export const v = 1;" }],
+        isError: false,
+      } satisfies ToolResultEvent)) as { content: Array<{ text: string }> };
+      expect(res.content[1]?.text).toContain("Guardrail: Main entrypoint");
+    } finally {
+      if (prev === undefined) delete process.env.ROOK_HOME;
+      else process.env.ROOK_HOME = prev;
+    }
   });
 });

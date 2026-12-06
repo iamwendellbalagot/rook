@@ -26,6 +26,8 @@ import { ROOK_PACKAGE_VERSION } from "../version.js";
 import type { HostContextData } from "../memory/context.js";
 import {
   initializeWorkspaceMemoryRuntime,
+  loadCachedWorkspaceMemoryRuntime,
+  type CachedWorkspaceMemoryRuntime,
   type WorkspaceMemoryRuntime,
 } from "../memory/orientation.js";
 import { EventJournal } from "./event-journal.js";
@@ -125,6 +127,7 @@ export async function runStdioProtocol(
   let nextAuthPromptId = 0;
   let gateway: AgentGateway | undefined;
   let memoryRuntime: WorkspaceMemoryRuntime | undefined;
+  let cachedRuntime: CachedWorkspaceMemoryRuntime | undefined;
   let unsubscribe: (() => void) | undefined;
   let workspaceId: string | undefined;
   let sessionId: string | undefined;
@@ -446,18 +449,38 @@ export async function runStdioProtocol(
           options.isolatedReview !== true
             ? parseHostContext(params.hostContext)
             : undefined;
+        const isEphemeral = params.ephemeral === true;
         if (options.isolatedReview !== true && !options.createGateway) {
           try {
-            memoryRuntime = await initializeWorkspaceMemoryRuntime({
-              cwd,
-              ...(hostContext ? { hostContext } : {}),
-            });
+            if (isEphemeral) {
+              cachedRuntime = await loadCachedWorkspaceMemoryRuntime({
+                cwd,
+                ...(hostContext ? { hostContext } : {}),
+              });
+            } else {
+              memoryRuntime = await initializeWorkspaceMemoryRuntime({
+                cwd,
+                ...(hostContext ? { hostContext } : {}),
+              });
+            }
           } catch (error) {
             options.onError?.(
               `Workspace memory initialization skipped: ${errorMessage(error)}`,
             );
           }
         }
+        const activeOrientation =
+          memoryRuntime?.workspaceOrientation ??
+          cachedRuntime?.workspaceOrientation;
+        const activeIndex =
+          memoryRuntime?.codebaseIndex ?? cachedRuntime?.codebaseIndex;
+        const scopedFactory = memoryRuntime
+          ? (onSupplied: (ids: readonly string[]) => void) =>
+              memoryRuntime!.createScopedExtension(onSupplied)
+          : cachedRuntime
+            ? (onSupplied: (ids: readonly string[]) => void) =>
+                cachedRuntime!.createScopedExtension(onSupplied)
+            : undefined;
         const factory =
           options.createGateway ??
           ((workspace, sessionDir) =>
@@ -466,15 +489,14 @@ export async function runStdioProtocol(
               ...(options.autoApprove !== undefined
                 ? { autoApprove: options.autoApprove }
                 : {}),
-              ...(memoryRuntime
-                ? {
-                    workspaceOrientation: memoryRuntime.workspaceOrientation,
-                    codebaseIndex: memoryRuntime.codebaseIndex,
-                    memoryCapture: memoryRuntime.memoryCapture,
-                    scopedMemoryFactory: (onSupplied) =>
-                      memoryRuntime!.createScopedExtension(onSupplied),
-                  }
+              ...(activeOrientation
+                ? { workspaceOrientation: activeOrientation }
                 : {}),
+              ...(activeIndex ? { codebaseIndex: activeIndex } : {}),
+              ...(memoryRuntime
+                ? { memoryCapture: memoryRuntime.memoryCapture }
+                : {}),
+              ...(scopedFactory ? { scopedMemoryFactory: scopedFactory } : {}),
               ...(hostContext ? { hostContext } : {}),
               // Laplace manages cross-model post-Build interrogation in the Dock.
               autoInterrogate: false,
@@ -1220,6 +1242,10 @@ export async function runStdioProtocol(
       await memoryRuntime.memoryCapture.flush().catch(() => undefined);
       memoryRuntime.store.close();
       memoryRuntime = undefined;
+    }
+    if (cachedRuntime) {
+      cachedRuntime.store?.close();
+      cachedRuntime = undefined;
     }
   };
 

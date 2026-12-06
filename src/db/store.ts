@@ -521,18 +521,29 @@ export class RookStore {
           last_seen_at: string;
         }
       | undefined;
-    return (
-      row && {
-        id: row.id,
-        logicalId: row.logical_id,
-        kind: row.kind,
-        displayName: row.display_name,
-        canonicalRoot: row.canonical_root,
-        remoteFingerprint: row.remote_fingerprint,
-        createdAt: row.created_at,
-        lastSeenAt: row.last_seen_at,
-      }
-    );
+    return row ? toRepositorySummary(row) : undefined;
+  }
+
+  getRepositoryByCanonicalRoot(
+    canonicalRoot: string,
+  ): RepositorySummary | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM repositories WHERE canonical_root = ? ORDER BY last_seen_at DESC LIMIT 1",
+      )
+      .get(canonicalRoot) as
+      | {
+          id: string;
+          logical_id: string;
+          kind: RepositoryIdentity["kind"];
+          display_name: string;
+          canonical_root: string;
+          remote_fingerprint: string | null;
+          created_at: string;
+          last_seen_at: string;
+        }
+      | undefined;
+    return row ? toRepositorySummary(row) : undefined;
   }
 
   listSnapshots(repoId: string): SnapshotRecord[] {
@@ -1451,6 +1462,28 @@ export class RookStore {
       ),
     };
   }
+}
+
+function toRepositorySummary(row: {
+  id: string;
+  logical_id: string;
+  kind: RepositoryIdentity["kind"];
+  display_name: string;
+  canonical_root: string;
+  remote_fingerprint: string | null;
+  created_at: string;
+  last_seen_at: string;
+}): RepositorySummary {
+  return {
+    id: row.id,
+    logicalId: row.logical_id,
+    kind: row.kind,
+    displayName: row.display_name,
+    canonicalRoot: row.canonical_root,
+    remoteFingerprint: row.remote_fingerprint,
+    createdAt: row.created_at,
+    lastSeenAt: row.last_seen_at,
+  };
 }
 
 function isMissing(error: unknown): boolean {

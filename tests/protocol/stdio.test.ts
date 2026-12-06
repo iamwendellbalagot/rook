@@ -1003,6 +1003,7 @@ describe("Rook stdio protocol v1", () => {
       h.send(
         rpc(1, "initialize", {
           protocolVersion: 1,
+          ephemeral: true,
           hostContext: {
             annotations: [
               {

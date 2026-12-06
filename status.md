@@ -1,6 +1,11 @@
 # Work Handoff Status
 
-## Current handoff — Documented live GPT-6 Luna benchmarks & updated Rook README (2026-12-07)
+## Current handoff — Fast read-only cached runtime for ephemeral Rook sessions (2026-12-07)
+
+- **Added `loadCachedWorkspaceMemoryRuntime` (`src/memory/{orientation,context}.ts`, `src/db/store.ts`, `src/protocol/stdio.ts`):** Added `RookStore.getRepositoryByCanonicalRoot`, optional read-only `store`/`repoId` support in `createScopedMemoryExtension`, and `params.ephemeral === true` handling on `--stdio` `initialize` so single-shot hosts (Inline Command, X-Ray, Diff Lens, AI Review, Skill/PR Drafters) load cached index/memory/orientation + `hostContext` guardrails in milliseconds with zero git spawns, zero file walks, and zero SQLite writes.
+- **Validation:** Verified `npm run lint`, `npm run typecheck`, `npm run build`, `npm run smoke`, focused Vitest (`tests/db/store.test.ts`, `tests/memory/`, `tests/protocol/stdio.test.ts`), and `git diff --check`.
+
+## Previous handoff — Documented live GPT-6 Luna benchmarks & updated Rook README (2026-12-07)
 
 - **Saved live benchmarks (`docs/BENCHMARKS.md`):** Recorded controlled `openai / gpt-6-luna` A/B results covering cross-layer familiarity (`11 -> 6` tool calls, Laplace guardrail accuracy) and `fail -> fix -> pass` auto-capture/recall (`2`-tool / `5,726 ms` recovery vs `11`-tool baseline stall), alongside multi-line diagnostic extraction and Build-loop observations.
 - **Updated `README.md`:** Documented incremental SQLite codebase indexing, `<workspace_orientation>`, self-healing gotcha memory (`/memory promote <id>`), and linked `docs/BENCHMARKS.md`.
