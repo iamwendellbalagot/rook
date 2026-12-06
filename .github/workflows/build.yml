@@ -1,0 +1,37 @@
+name: Fast Check
+
+# Runs lint, typecheck, build, smoke, tarball validation, and core unit tests on main pushes and PRs.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast-check:
+    name: Fast check (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm run smoke
+      - name: Core unit tests
+        run: npx vitest run tests/runtime/ tests/protocol/ tests/policy/ tests/scripts/ tests/pi/task-receipt.test.ts tests/pi/task-state.test.ts
+      - run: npm pack --dry-run

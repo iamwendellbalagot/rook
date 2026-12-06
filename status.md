@@ -1,6 +1,12 @@
 # Work Handoff Status
 
-## Current handoff — Integrated PLYTH v0.2.0 circuit breaker & bumped `rook-agent` to `0.1.7` (2026-12-07)
+## Current handoff — Added fast `.github/workflows/build.yml` check (2026-12-07)
+
+- **Added fast PR/`main` workflow (`.github/workflows/build.yml`):** Triggers on `push` to `main`, `pull_request` targeting `main`, and `workflow_dispatch`, running `npm ci`, `npm run lint`, `npm run typecheck`, `npm run build`, `npm run smoke`, focused unit tests (`tests/runtime/`, `tests/protocol/`, `tests/policy/`, `tests/scripts/`, `tests/pi/task-{receipt,state}.test.ts`), and `npm pack --dry-run` on `ubuntu-latest`.
+- **Replaced legacy `.github/workflows/ci.yml`:** Removed the multi-OS `ci.yml` workflow that failed on missing `rg`/unprivileged container `bwrap` and slow Windows/macOS runs.
+- **Validation:** Verified YAML syntax (`YAML.load_file`), Prettier formatting (`npm run lint`), `npm run typecheck`, `npm run build`, `npm run smoke`, focused Vitest subset (`12` files / `77` passed), `npm pack --dry-run`, and `git diff --check`.
+
+## Previous handoff — Integrated PLYTH v0.2.0 circuit breaker & bumped `rook-agent` to `0.1.7` (2026-12-07)
 
 - **Integrated `plyth-core@^0.2.0` cleanly (`src/runtime/gateway-helpers.ts`, `src/runtime/rook-agent-gateway.ts`):** Added `createCircuitBreakerExtension(cwd)` using `plyth-core`'s zero-LLM `CircuitBreaker` to monitor `edit`/`write` diffs and `bash` verification commands (`test`, `typecheck`, `build`, `lint`), appending deterministic warnings/halt guidance directly to `tool_result` output on edit churn, `A -> B -> A` oscillation, repeated failures, error ping-pong, and post-failure integrity bypasses, resetting cleanly on passing checks.
 - **Detached legacy PLYTH v0.1 glue (`26d8dcf`) & preserved minimalism guidance (`src/runtime/prompt-builder.ts`):** Legacy observation/trace/CLI/peer-resolution wrappers remain removed.
