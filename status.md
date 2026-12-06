@@ -1,6 +1,11 @@
 # Work Handoff Status
 
-## Current handoff — Added fast `.github/workflows/build.yml` check (2026-12-07)
+## Current handoff — Rewrote `README.md` for native Rook v0.1.7 runtime (2026-12-07)
+
+- **Updated `README.md`:** Removed stale references to running on `pi-coding-agent`, documented the native `src/runtime/` harness, embedded `plyth-core` circuit breaker, Laplace `--stdio` integration, current slash commands (`/bug`, `/feature`, `/refactor`, `/interrogate`, etc.), permissions, worktrees, and live status badges (`build.yml`, npm `rook-agent`, MIT license).
+- **Validation:** Verified `npm run lint` (Prettier), `git diff --check`.
+
+## Previous handoff — Added fast `.github/workflows/build.yml` check (2026-12-07)
 
 - **Added fast PR/`main` workflow (`.github/workflows/build.yml`):** Triggers on `push` to `main`, `pull_request` targeting `main`, and `workflow_dispatch`, running `npm ci`, `npm run lint`, `npm run typecheck`, `npm run build`, `npm run smoke`, focused unit tests (`tests/runtime/`, `tests/protocol/`, `tests/policy/`, `tests/scripts/`, `tests/pi/task-{receipt,state}.test.ts`), and `npm pack --dry-run` on `ubuntu-latest`.
 - **Replaced legacy `.github/workflows/ci.yml`:** Removed the multi-OS `ci.yml` workflow that failed on missing `rg`/unprivileged container `bwrap` and slow Windows/macOS runs.

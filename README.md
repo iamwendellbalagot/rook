@@ -1,35 +1,69 @@
 # Rook
 
-**A coding agent that grows with your codebase.**
+**A coding agent built for engineers — disciplined edits, explicit permissions, and verifiable runs.**
 
-Rook is an experimental coding harness built on Pi, with a full-screen TUI, repository memory, Plan/Build modes, and OpenCode-inspired permissions and policies. The goal is reliable Claude Code-class workflows; comparative parity has not been demonstrated.
+[![Fast Check](https://github.com/iamwendellbalagot/rook/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/iamwendellbalagot/rook/actions/workflows/build.yml)
+[![npm](https://img.shields.io/npm/v/rook-agent?color=1f883d)](https://www.npmjs.com/package/rook-agent)
+[![License: MIT](https://img.shields.io/github/license/iamwendellbalagot/rook?color=222222)](LICENSE)
 
-**Shell execution runs on your host, not inside an OS sandbox.** Review commands and repository scripts before approval. Permissions decide whether a tool starts; they do not confine its filesystem/network access. Use an external container/VM if you need isolation.
+Rook is a TypeScript coding agent and harness with its own native runtime, interactive terminal UI, and stdio JSON-RPC server (used as the embedded agent backend inside [Laplace](https://github.com/iamwendellbalagot/laplace)).
+
+> **Host execution note:** Shell commands and local stdio MCP servers run directly on your host machine, not inside an OS sandbox. Permissions control whether a tool is allowed to start, not filesystem or network confinement. Review commands and repo scripts carefully, or run inside a container/VM when isolation is needed.
+
+## What makes Rook different
+
+- **Native runtime, zero bloat.** Owns its agent loop, session storage, 85%-threshold context compaction, bounded concurrent read-only tools, and structured task receipts (`src/runtime/`), keeping LLM transport isolated behind `pi-ai-adapter.ts`.
+- **Plan first, build deliberately.** Starts in Plan mode (`Shift+Tab` or `/build` switches to Build), blocking file edits, shell commands, and MCP calls until you are ready to change code.
+- **Permission rules you can audit.** Ordered `allow` / `ask` / `deny` policies in `.rook/permissions.json` with out-of-repo saved grants (`/permissions`, `/permissions revoke ID`) — repository instructions (`AGENTS.md`, `CLAUDE.md`) never override policy.
+- **Deterministic circuit breaker (`plyth-core`).** Watches edits and verification runs automatically (`createCircuitBreakerExtension`), tripping on same-region edit churn, `A -> B -> A` oscillation, repeated error ping-pong, and post-failure escape hatches before a loop burns your context.
+- **Real verification & recovery.** Tracks observed edits vs dirty tree state, runs `/bug`, `/feature`, `/refactor`, and `/interrogate`, inspects diffs with `/diff`, and reverts supported file edits via `/undo`.
 
 ## Install
 
-Requires Node.js 22.19+ and Git; POSIX shell execution is validated on macOS. Search requires ripgrep in a standard system location (`/usr/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, or Pi's managed `bin` directory).
+Requires **Node.js `>=22.19.0`**, **Git**, and **[ripgrep](https://github.com/BurntSushi/ripgrep)** (`rg`) for fast codebase search.
 
 ```sh
 npm install --global rook-agent
 rook
 ```
 
-From a source checkout:
+Or run from a source checkout:
 
 ```sh
 npm ci
 npm run build
-node bin/rook.mjs --mock
+node bin/rook.mjs --smoke
 ```
 
-Use `/login` for provider authentication, then `/model` to choose a model. Pi owns credential persistence. Never put credentials into repository files. Optional workspace-root `models.json` supports OpenAI-compatible providers; see `models.example.json`. API keys must reference environment variables, not literal secrets or executable resolvers.
+### Models & Credentials
 
-## Modes and permissions
+Run `/login` inside Rook to authenticate with supported providers (stored in `~/.pi/agent/auth.json`) and `/model` to switch models. For custom OpenAI-compatible endpoints, add a workspace-root `models.json` referencing environment variables for API keys (never commit literal secrets; see [`models.example.json`](models.example.json)).
 
-Rook starts in Plan mode. `/build` or Shift+Tab enables Build. Plan blocks file mutations, shell execution, MCP calls and unknown-effect tools. Ordinary workspace reads and Build edits are allowed by default; shell and external-directory access ask. Headless operations requiring approval are denied.
+## Everyday Commands
 
-Configure ordered `allow`, `ask`, `deny` rules in `.rook/permissions.json`. User and system policies can hard-deny project permissions and saved approvals. See [permissions and migration](docs/PERMISSIONS.md) for precedence, shell inspection, exact-match project approvals, and limitations.
+| Command                            | Purpose                                                                      |
+| ---------------------------------- | ---------------------------------------------------------------------------- |
+| `/build`, `/plan` (`Shift+Tab`)    | Toggle between read-only Plan mode and editing Build mode                    |
+| `/bug`, `/feature`, `/refactor`    | Guided engineering playbooks tailored to fix, build, or refactor tasks       |
+| `/interrogate`, `/review`, `/diff` | Adversarial diff checks, read-only Git review, and live patch view           |
+| `/explore`, `/architect`           | Isolated read-only research or design proposal in a fresh context            |
+| `/agents [NAME TASK]`              | Run configured read-only research subagent profiles (`.rook/agents.json`)    |
+| `/undo` / `/undo confirm`          | Preview or restore the latest supported file edit in the session             |
+| `/permissions`, `/instructions`    | Inspect active permission grants or discovered `AGENTS.md`/`CLAUDE.md` files |
+| `/new`, `/compact`, `/fork`        | Start fresh, compact context with notes, or branch the session               |
+| `/memory ...`, `/skills`           | Inspect/confirm verified repo memories or manage instruction-only skills     |
+| `/steer`, `/cancel` (`Ctrl+C`)     | Redirect an active turn or stop work cleanly                                 |
+
+For isolated work outside your active tree, manage detached clones with:
+
+```sh
+rook worktree create|list|diff|remove
+rook --cwd /path/to/worktree
+```
+
+## Permissions Example
+
+Configure project rules in `.rook/permissions.json` (user and system policies can still hard-deny project rules; see [`docs/PERMISSIONS.md`](docs/PERMISSIONS.md)):
 
 ```json
 {
@@ -41,58 +75,28 @@ Configure ordered `allow`, `ask`, `deny` rules in `.rook/permissions.json`. User
 }
 ```
 
-Approval offers once, session, or remember for this project. `/permissions` lists decisions and grants; `/permissions revoke ID` revokes a grant. Remembered grants live outside the repository and never override configured denials. Natural-language requests such as “use MCP” are not blanket authorization.
+## Desktop & Automation Protocol (`--stdio`)
 
-Old `.rook/policy.json` workflow preferences still select focused verification and engineering guidance; `sandbox_shell` no longer selects shell isolation. Existing sandbox auto-allows are not migrated into host grants.
+`rook --stdio [--cwd PATH] [--mode ask|build]` exposes a newline-delimited JSON-RPC interface used by desktop hosts like Laplace for session management, streamed `AgentEvent` telemetry, approval prompts, and provider/model selection. See [`docs/STDIO_PROTOCOL.md`](docs/STDIO_PROTOCOL.md).
 
-## Coding workflow
-
-- **Discover:** `rook_search` provides ignore-aware literal/regex search, case control and file-glob filtering. `rook_map` maps bounded source symbols; `rook_code` navigates TypeScript/JavaScript definitions/references and diagnostics; `rook_inspect` provides structured read-only Git inspection. Restricted/omitted search content is reported as partial. Custom read restrictions conservatively disable aggregate inspection tools until per-file authorization is available.
-- **Follow local guidance:** instructions load root-to-leaf from prompts and file-tool access. Each directory selects `AGENTS.md`, then `agents.md`, then `CLAUDE.md`. Instructions are bounded untrusted guidance, never permission authority. New scoped guidance blocks an otherwise unguided first edit until the next context. `/instructions` lists discovered guidance. Limits remain four files, 8 KiB/file and 12 KiB total.
-- **Implement and verify:** reproduce bugs when practical, make focused edits, inspect the diff and run appropriate checks. Successful tests may be rerun; a previous pass is not proof of current workspace correctness. Build receipts distinguish observed file edits, unattributed dirty-state changes and check freshness.
-- **Run commands:** output streams live; exceeding the presentation limit does not kill a build. Private logs retain up to 2 MiB under `$ROOK_HOME/output`; model-facing output is bounded. Timeouts default to 120 seconds, maximum 300. Cancellation escalates from TERM to KILL for the process group; arbitrary daemonized descendants are not guaranteed contained.
-- **Background work:** `rook_job` starts, inspects, awaits or cancels session-owned commands using the same shell permissions as Bash. At most four jobs; each has the same 300-second maximum. Task cancellation, session changes and shutdown cancel owned jobs. Restart does not reattach or replay unknown commands.
-- **Continue:** `rook_task` maintains bounded durable goals, user-prompt excerpts, status, constraints, decisions, remaining work and blockers. Task snapshots persist in both private sidecar state and session-branch entries; forks do not inherit parent task state. `rook_history` retrieves bounded user/assistant text and summaries from the active session branch; tool results are excluded. Interrupted operations have unknown outcomes and must be investigated, not automatically retried. Restored state is untrusted reference; revalidate files.
-
-Use `/diff` to inspect changes. `/undo` previews the latest supported file-tool edit; `/undo confirm` restores it only if its post-edit content still matches and current permissions allow. Supported recovery is persisted per session, excludes sensitive/linked/oversized files, and does not reverse shell side effects. It is not a backup system.
-
-### Sessions and research
-
-- `/new`: clean conversation, same workspace/model; saves existing session.
-- `/compact [instructions]`: continuation summary with context usage estimates.
-- `/ask QUESTION`: one read-only question, then restores the prior mode.
-- `/explore QUESTION`: fresh read-only repository research.
-- `/architect TASK`: fresh implementation proposal without edits.
-- `/review`: fresh read-only Git change review.
-- `/agents`: list profiles; `/agents NAME TASK` invokes a configured read-only profile.
-- During a run, normal text queues follow-ups; `/steer` changes direction; `/cancel` or Ctrl+C stops work.
-
-Profiles live in `.rook/agents.json` and select only fixed read-only tools. `rook_agent` lets the model request bounded research delegation, subject to `subagent` permissions: at most three children, 12 provider requests and two minutes per child. Editing subagents are not implemented.
-
-`rook worktree create|list|diff|remove` manages detached independent clones beside the repository. Start Rook with `--cwd PATH` to use one. Worktrees separate changes, not host access; removal refuses dirty work. There is no automatic merge or publish.
-
-### Repository memory and skills
-
-Memory candidates require review/confirmation before reuse. `/memory verify ID` shows evidence; `/memory verify ID confirm` confirms it. File hashes indicate freshness, not truth. `/memory supplied` shows claims supplied to the latest context; `/memory forget ID` removes a memory. Relevant confirmed memories are withheld when evidence becomes stale.
-
-Skills live in `.rook/skills/` and `$ROOK_HOME/skills/` (default `~/.rook/skills`). `rook skills install SOURCE [--global] [--skill NAME]`, `rook skills list`, and `rook skills remove NAME [--global]` manage instruction-only skills. Executable third-party extensions remain disabled.
-
-Pi MCP configuration lives in `~/.pi/agent/mcp.json` and trusted-project `.pi/mcp.json`; `/mcp` manages servers. Local stdio servers run with host authority; remote servers act through their APIs. Server startup is not sandboxed by tool permissions. MCP calls require Build and their own permissions.
-
-## Desktop protocol
-
-`rook --stdio [--cwd PATH] [--mode ask|build]` provides experimental newline-delimited JSON-RPC, pinned modes, provider login/model selection, streamed events, sessions, permissions and bounded replay. Arbitrary MCP is not exposed through stdio. See [protocol v1](docs/STDIO_PROTOCOL.md).
-
-## Development and evidence
+## Development
 
 ```sh
+npm run lint
 npm run typecheck
 npm run build
 npm run smoke
 npm run test:harness
-npm test
 ```
 
-`npm run test:pty` and `npm run test:integration` exercise TUI and Pi boundaries. `npm run benchmark:memory` and `npm run benchmark:fts` measure retrieval, not coding quality. Existing offline coding fixtures are documented in `evals/coding/README.md`; historical provider-backed results are not a Claude Code comparison.
+Core test and benchmark scripts in `package.json`:
 
-See [harness reliability and remaining gates](docs/HARNESS_RELIABILITY.md), [harness principles](docs/HARNESS_PRINCIPLES.md), and `status.md` for the current handoff. License attribution is in `THIRD_PARTY_NOTICES.md`.
+- `npm test` — full Vitest suite (requires `rg`; OS sandbox tests vary with container privileges on Linux)
+- `npm run test:pty` / `npm run test:integration` — terminal TUI and SDK integration checks
+- `npm run benchmark:memory` / `npm run benchmark:fts` — memory and SQLite FTS retrieval benchmarks
+
+Further architecture and reliability notes live in [`docs/HARNESS_RELIABILITY.md`](docs/HARNESS_RELIABILITY.md), [`docs/HARNESS_PRINCIPLES.md`](docs/HARNESS_PRINCIPLES.md), and [`status.md`](status.md). Third-party attributions are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
+## License
+
+[MIT](LICENSE)
