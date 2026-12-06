@@ -30,6 +30,11 @@ export interface MemoryRecord {
   supersedesId?: string | null;
   pinned?: boolean;
   dedupeKey?: string;
+  scopeGlob?: string | null;
+  errorFingerprint?: string | null;
+  lastTriggeredAt?: string | null;
+  hitCount?: number;
+  missCount?: number;
 }
 
 export type MemoryEvidenceType =
@@ -67,6 +72,8 @@ export interface MemoryDraft {
   semanticKey?: string;
   validAtCommit?: string | null;
   supersedesId?: string | null;
+  scopeGlob?: string | null;
+  errorFingerprint?: string | null;
   evidence?: MemoryEvidenceInput[];
 }
 
@@ -136,6 +143,27 @@ export interface SearchResult {
   body: string;
   rank: number;
 }
+
+export interface IndexedRepoFile {
+  repoId: string;
+  path: string;
+  mtimeMs: number;
+  sizeBytes: number;
+  symbols: string[];
+  imports: string[];
+  isTest: boolean;
+  updatedAt: string;
+}
+
+export interface RepoCoChangeEdge {
+  repoId: string;
+  headCommit: string;
+  pathA: string;
+  pathB: string;
+  coChangeCount: number;
+}
+
+export const MAX_ACTIVE_MEMORIES_PER_REPO = 20;
 
 export interface Migration {
   version: number;
@@ -290,6 +318,44 @@ const MIGRATIONS: Migration[] = [
       );
       CREATE INDEX idx_memory_pending_repo_created
         ON memory_pending_confirmations(repo_id, created_at);
+    `,
+  },
+  {
+    version: 4,
+    name: "codebase_index_and_scoped_memory",
+    sql: `
+      ALTER TABLE memories ADD COLUMN scope_glob TEXT;
+      ALTER TABLE memories ADD COLUMN error_fingerprint TEXT;
+      ALTER TABLE memories ADD COLUMN last_triggered_at TEXT;
+      ALTER TABLE memories ADD COLUMN hit_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE memories ADD COLUMN miss_count INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX idx_memory_repo_fingerprint
+        ON memories(repo_id, error_fingerprint)
+        WHERE error_fingerprint IS NOT NULL;
+
+      CREATE TABLE repo_file_index (
+        repo_id TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        mtime_ms REAL NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        symbols_json TEXT NOT NULL CHECK (json_valid(symbols_json)),
+        imports_json TEXT NOT NULL CHECK (json_valid(imports_json)),
+        is_test INTEGER NOT NULL DEFAULT 0 CHECK (is_test IN (0, 1)),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (repo_id, path)
+      );
+
+      CREATE TABLE repo_co_changes (
+        repo_id TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+        head_commit TEXT NOT NULL,
+        path_a TEXT NOT NULL,
+        path_b TEXT NOT NULL,
+        co_change_count INTEGER NOT NULL,
+        PRIMARY KEY (repo_id, path_a, path_b)
+      );
+      CREATE INDEX idx_repo_co_changes_lookup
+        ON repo_co_changes(repo_id, path_a);
+      ALTER TABLE repositories ADD COLUMN co_change_head TEXT;
     `,
   },
 ];
@@ -653,17 +719,21 @@ export class RookStore {
     assertSafeMemoryText(memory.title);
     assertSafeMemoryText(memory.body);
     assertSafeMemoryText(memory.sourceClass);
+    if (memory.scopeGlob) assertSafeMemoryText(memory.scopeGlob);
+    if (memory.errorFingerprint) assertSafeMemoryText(memory.errorFingerprint);
     this.db
       .prepare(
         `
       INSERT INTO memories(
         id, repo_id, kind, title, body, status, confidence, source_class,
         created_at, updated_at, verified_at, valid_at_commit, supersedes_id,
-        dedupe_key, pinned
+        dedupe_key, pinned, scope_glob, error_fingerprint, last_triggered_at,
+        hit_count, miss_count
       ) VALUES (
         @id, @repoId, @kind, @title, @body, @status, @confidence, @sourceClass,
         @createdAt, @updatedAt, @verifiedAt, @validAtCommit, @supersedesId,
-        @dedupeKey, @pinned
+        @dedupeKey, @pinned, @scopeGlob, @errorFingerprint, @lastTriggeredAt,
+        @hitCount, @missCount
       )
     `,
       )
@@ -676,6 +746,11 @@ export class RookStore {
         supersedesId: memory.supersedesId ?? null,
         dedupeKey: memory.dedupeKey ?? makeDedupeKey(memory.kind, memory.title),
         pinned: memory.pinned ? 1 : 0,
+        scopeGlob: memory.scopeGlob ?? null,
+        errorFingerprint: memory.errorFingerprint ?? null,
+        lastTriggeredAt: memory.lastTriggeredAt ?? null,
+        hitCount: memory.hitCount ?? 0,
+        missCount: memory.missCount ?? 0,
       });
   }
 
@@ -736,6 +811,11 @@ export class RookStore {
         validAtCommit: draft.validAtCommit ?? null,
         supersedesId: draft.supersedesId ?? null,
         dedupeKey,
+        scopeGlob: draft.scopeGlob ?? null,
+        errorFingerprint: draft.errorFingerprint ?? null,
+        lastTriggeredAt: null,
+        hitCount: 0,
+        missCount: 0,
       };
       this.insertMemory(memory);
       this.insertRevision({
@@ -752,6 +832,9 @@ export class RookStore {
         changedAt: now,
       });
       for (const item of evidence) this.insertEvidence(memory.id, item, now);
+      if (memory.status === "verified") {
+        this.enforceActiveMemoryCap(draft.repoId, now);
+      }
       return { memory: this.getMemory(memory.id)!, created: true };
     });
     return record.immediate();
@@ -1097,6 +1180,212 @@ export class RookStore {
       .all(query, repoId, safeLimit) as SearchResult[];
   }
 
+  recordMemoryOutcome(
+    id: string,
+    outcome: "hit" | "miss",
+    options: { now?: string; archiveOnMissThreshold?: number } = {},
+  ): MemoryEntry | undefined {
+    const now = options.now ?? new Date().toISOString();
+    const threshold = options.archiveOnMissThreshold ?? 2;
+    const update = this.db.transaction(() => {
+      const current = this.getMemory(id);
+      if (!current || current.status === "deleted") return undefined;
+      if (outcome === "hit") {
+        this.db
+          .prepare(
+            "UPDATE memories SET hit_count = hit_count + 1, miss_count = 0, last_triggered_at = ? WHERE id = ?",
+          )
+          .run(now, id);
+        return this.getMemory(id);
+      }
+      const nextMiss = (current.missCount ?? 0) + 1;
+      this.db
+        .prepare(
+          "UPDATE memories SET miss_count = ?, last_triggered_at = ? WHERE id = ?",
+        )
+        .run(nextMiss, now, id);
+      if (
+        nextMiss >= threshold &&
+        !current.pinned &&
+        (current.status === "verified" || current.status === "possibly_stale")
+      ) {
+        return this.reviseMemory(
+          id,
+          { status: "stale" },
+          "Auto-archived after repeated unresolved failure.",
+          "self-healing",
+          now,
+        );
+      }
+      return this.getMemory(id);
+    });
+    return update.immediate();
+  }
+
+  private enforceActiveMemoryCap(repoId: string, now: string): void {
+    const active = this.db
+      .prepare(
+        `
+      SELECT id FROM memories
+      WHERE repo_id = ? AND status = 'verified' AND pinned = 0
+      ORDER BY hit_count DESC, COALESCE(last_triggered_at, updated_at) DESC, updated_at DESC, id
+    `,
+      )
+      .all(repoId) as { id: string }[];
+    for (const stale of active.slice(MAX_ACTIVE_MEMORIES_PER_REPO)) {
+      this.reviseMemory(
+        stale.id,
+        { status: "superseded" },
+        `Exceeded active repository memory cap (${MAX_ACTIVE_MEMORIES_PER_REPO}).`,
+        "memory-eviction",
+        now,
+      );
+    }
+  }
+
+  getIndexedFiles(repoId: string): IndexedRepoFile[] {
+    const rows = this.db
+      .prepare(
+        `
+      SELECT repo_id, path, mtime_ms, size_bytes, symbols_json, imports_json, is_test, updated_at
+      FROM repo_file_index WHERE repo_id = ? ORDER BY path
+    `,
+      )
+      .all(repoId) as {
+      repo_id: string;
+      path: string;
+      mtime_ms: number;
+      size_bytes: number;
+      symbols_json: string;
+      imports_json: string;
+      is_test: number;
+      updated_at: string;
+    }[];
+    return rows.map((row) => ({
+      repoId: row.repo_id,
+      path: row.path,
+      mtimeMs: row.mtime_ms,
+      sizeBytes: row.size_bytes,
+      symbols: JSON.parse(row.symbols_json) as string[],
+      imports: JSON.parse(row.imports_json) as string[],
+      isTest: row.is_test === 1,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  upsertIndexedFiles(
+    repoId: string,
+    files: readonly Omit<IndexedRepoFile, "repoId">[],
+  ): void {
+    if (files.length === 0) return;
+    const stmt = this.db.prepare(
+      `
+      INSERT INTO repo_file_index(
+        repo_id, path, mtime_ms, size_bytes, symbols_json, imports_json, is_test, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(repo_id, path) DO UPDATE SET
+        mtime_ms = excluded.mtime_ms,
+        size_bytes = excluded.size_bytes,
+        symbols_json = excluded.symbols_json,
+        imports_json = excluded.imports_json,
+        is_test = excluded.is_test,
+        updated_at = excluded.updated_at
+    `,
+    );
+    const tx = this.db.transaction(
+      (rows: readonly Omit<IndexedRepoFile, "repoId">[]) => {
+        for (const file of rows) {
+          stmt.run(
+            repoId,
+            file.path,
+            file.mtimeMs,
+            file.sizeBytes,
+            JSON.stringify(file.symbols),
+            JSON.stringify(file.imports),
+            file.isTest ? 1 : 0,
+            file.updatedAt,
+          );
+        }
+      },
+    );
+    tx.immediate(files);
+  }
+
+  deleteIndexedFiles(repoId: string, paths: readonly string[]): void {
+    if (paths.length === 0) return;
+    const stmt = this.db.prepare(
+      "DELETE FROM repo_file_index WHERE repo_id = ? AND path = ?",
+    );
+    const tx = this.db.transaction((items: readonly string[]) => {
+      for (const item of items) stmt.run(repoId, item);
+    });
+    tx.immediate(paths);
+  }
+
+  getCoChangeHead(repoId: string): string | null {
+    const row = this.db
+      .prepare("SELECT co_change_head FROM repositories WHERE id = ?")
+      .get(repoId) as { co_change_head: string | null } | undefined;
+    return row?.co_change_head ?? null;
+  }
+
+  listCoChanges(repoId: string): RepoCoChangeEdge[] {
+    return (
+      this.db
+        .prepare(
+          `
+      SELECT repo_id, head_commit, path_a, path_b, co_change_count
+      FROM repo_co_changes WHERE repo_id = ?
+      ORDER BY co_change_count DESC, path_a, path_b
+    `,
+        )
+        .all(repoId) as {
+        repo_id: string;
+        head_commit: string;
+        path_a: string;
+        path_b: string;
+        co_change_count: number;
+      }[]
+    ).map((row) => ({
+      repoId: row.repo_id,
+      headCommit: row.head_commit,
+      pathA: row.path_a,
+      pathB: row.path_b,
+      coChangeCount: row.co_change_count,
+    }));
+  }
+
+  replaceCoChanges(
+    repoId: string,
+    headCommit: string,
+    edges: readonly Omit<RepoCoChangeEdge, "repoId" | "headCommit">[],
+  ): void {
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare("DELETE FROM repo_co_changes WHERE repo_id = ?")
+        .run(repoId);
+      this.db
+        .prepare("UPDATE repositories SET co_change_head = ? WHERE id = ?")
+        .run(headCommit, repoId);
+      const stmt = this.db.prepare(
+        `
+        INSERT INTO repo_co_changes(repo_id, head_commit, path_a, path_b, co_change_count)
+        VALUES (?, ?, ?, ?, ?)
+      `,
+      );
+      for (const edge of edges) {
+        stmt.run(
+          repoId,
+          headCommit,
+          edge.pathA,
+          edge.pathB,
+          edge.coChangeCount,
+        );
+      }
+    });
+    tx.immediate();
+  }
+
   recordMemoryRetrieval(
     repoId: string,
     memoryIds: string[],
@@ -1147,6 +1436,8 @@ export class RookStore {
       "memory_revisions",
       "memory_links",
       "memory_events",
+      "repo_file_index",
+      "repo_co_changes",
     ];
     return {
       format: "rook-sqlite-export-v1",
@@ -1187,6 +1478,11 @@ interface RawMemoryRow {
   supersedes_id: string | null;
   dedupe_key: string;
   pinned: number;
+  scope_glob: string | null;
+  error_fingerprint: string | null;
+  last_triggered_at: string | null;
+  hit_count: number;
+  miss_count: number;
 }
 
 interface RawEvidenceRow {
@@ -1235,6 +1531,11 @@ function toMemoryRecord(row: RawMemoryRow): MemoryRecord {
     supersedesId: row.supersedes_id,
     dedupeKey: row.dedupe_key,
     pinned: row.pinned === 1,
+    scopeGlob: row.scope_glob,
+    errorFingerprint: row.error_fingerprint,
+    lastTriggeredAt: row.last_triggered_at,
+    hitCount: row.hit_count,
+    missCount: row.miss_count,
   };
 }
 

@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "../../src/runtime/types.js";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -351,6 +351,62 @@ describe("bounded memory capture", () => {
     }
     expect(manager.status().capturedThisSession).toBe(3);
     expect(store.listMemories("repo-capture")).toHaveLength(3);
+    store.close();
+  });
+
+  it("auto-captures verified fail -> fix -> pass gotchas and promotes to AGENTS.md", async () => {
+    const { root, store, manager } = await setup();
+    await writeFile(join(root, "src", "lib.ts"), "export const ok = true;\n");
+    const hooks = installHooks(manager);
+    await hooks.fire("before_agent_start", userPrompt("Fix failing build"));
+    await hooks.fire("tool_result", {
+      type: "tool_result",
+      toolCallId: "b1",
+      toolName: "bash",
+      input: { command: "npm run build" },
+      content: [
+        {
+          type: "text",
+          text: "Compiling step 1\nCompiling step 2\nTypeError: missing export in lib.ts",
+        },
+      ],
+      isError: true,
+    });
+    await hooks.fire("tool_result", {
+      type: "tool_result",
+      toolCallId: "e1",
+      toolName: "edit",
+      input: { path: "src/lib.ts" },
+      content: [{ type: "text", text: "updated" }],
+      isError: false,
+    });
+    await hooks.fire("tool_result", {
+      type: "tool_result",
+      toolCallId: "b2",
+      toolName: "bash",
+      input: { command: "npm run build" },
+      content: [{ type: "text", text: "Build succeeded" }],
+      isError: false,
+    });
+    await hooks.fire("agent_settled", {
+      type: "agent_settled",
+      aborted: false,
+    });
+    await manager.flush();
+
+    const memories = store.listMemories("repo-capture");
+    expect(memories).toHaveLength(1);
+    expect(memories[0]?.kind).toBe("gotcha");
+    expect(memories[0]?.status).toBe("verified");
+    expect(memories[0]?.scopeGlob).toBe("src/**");
+    expect(memories[0]?.errorFingerprint).toMatch(/^[a-f0-9]{16}$/);
+    expect(memories[0]?.body).toContain("src/lib.ts");
+
+    const promoted = await manager.promoteToAgentsMd(memories[0]!.id);
+    expect(promoted).toContain("Promoted memory");
+    const agents = await readFile(join(root, "AGENTS.md"), "utf8");
+    expect(agents).toContain("## Learned Rules");
+    expect(agents).toContain("Gotcha: TypeError: missing export in lib.ts");
     store.close();
   });
 });

@@ -1,6 +1,14 @@
 # Work Handoff Status
 
-## Current handoff — Rewrote `README.md` for native Rook v0.1.7 runtime (2026-12-07)
+## Current handoff — Persistent codebase index, session orientation, and self-healing scoped memory (2026-12-07)
+
+- **SQLite schema v4 (`src/db/store.ts`):** Added Migration v4 (`codebase_index_and_scoped_memory`) with `scope_glob`, `error_fingerprint`, `last_triggered_at`, `hit_count`, `miss_count`, partial index `idx_memory_repo_fingerprint`, `repo_file_index`, `repo_co_changes`, and `repositories.co_change_head`. Added `recordMemoryOutcome` (auto-archiving ineffective hints at 2 misses) and a 20-active-unpinned LRU cap per repo.
+- **Incremental Codebase Index & Session Orientation (`src/memory/{codebase-index,orientation}.ts`, `src/pi/workspace-map-tool.ts`, `src/runtime/prompt-builder.ts`):** Indexed source symbols, TS/JS/Rust/Python internal imports, sibling tests, and `HEAD`-gated `git log` co-changes using `(mtime_ms, size_bytes)` incremental sync; built bounded (`<= 1,200` chars) static `<workspace_orientation>` for `buildBaseSystemPrompt()`; wired `CodebaseIndex.queryMap` into `rook_map`.
+- **Smart Diagnostics, Auto-Capture & Self-Healing Retrieval (`src/memory/{diagnostics,impact,capture,context}.ts`):** Added multi-line diagnostic extraction (`extractErrorSignature`) + `plyth-core` `fingerprintErrorOutput`, stat-cached freshness (`StatHashCache`, `isMemoryFresh`), zero-friction `fail -> fix -> pass` gotcha capture, `AGENTS.md` promotion (`/memory promote <id>`), and `createScopedMemoryExtension` (`<codebase_context>` once per file with callers/co-changes/tests/Laplace notes + `<rook_memory scope="error">` on failing `bash`).
+- **Gateway, CLI & `--stdio` Wiring (`src/{index,protocol/stdio,runtime/rook-agent-gateway,tui/rook-tui}.ts`):** Wired `initializeWorkspaceMemoryRuntime` into both standalone CLI/TUI and `--stdio` (accepting optional `hostContext` in `initialize` while keeping `--isolated-review` completely memory-free and closing `RookStore` on shutdown).
+- **Validation:** Verified `npm run lint`, `npm run typecheck`, `npm run build`, `npm run smoke`, and focused Vitest (`tests/db/store.test.ts`, `tests/memory/`, `tests/protocol/stdio.test.ts`, `tests/pi/workspace-map-tool.test.ts`, `tests/runtime/` — `13` files / `76` passed).
+
+## Previous handoff — Rewrote `README.md` for native Rook v0.1.7 runtime (2026-12-07)
 
 - **Updated `README.md`:** Removed stale references to running on `pi-coding-agent`, documented the native `src/runtime/` harness, embedded `plyth-core` circuit breaker, Laplace `--stdio` integration, current slash commands (`/bug`, `/feature`, `/refactor`, `/interrogate`, etc.), permissions, worktrees, and live status badges (`build.yml`, npm `rook-agent`, MIT license).
 - **Validation:** Verified `npm run lint` (Prettier), `git diff --check`.

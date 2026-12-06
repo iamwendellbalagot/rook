@@ -13,6 +13,7 @@ export function buildBaseSystemPrompt(options: {
   cwd: string;
   tools: readonly RookToolDefinition[];
   skills?: readonly LoadedSkill[];
+  workspaceOrientation?: string;
 }): string {
   const toolLines = options.tools.map((tool) => {
     const snippet =
@@ -40,6 +41,10 @@ export function buildBaseSystemPrompt(options: {
     sections.push(
       `Installed Rook skills (read the skill file when relevant to the user's request):\n${skillLines.join("\n")}`,
     );
+  }
+
+  if (options.workspaceOrientation) {
+    sections.push(options.workspaceOrientation);
   }
 
   return sections.join("\n\n");

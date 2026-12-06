@@ -1,6 +1,14 @@
+import { isAbsolute, relative, resolve } from "node:path";
 import type { InlineExtension } from "../runtime/types.js";
-import type { RookStore, SearchResult } from "../db/store.js";
+import type { MemoryEntry, RookStore, SearchResult } from "../db/store.js";
 import type { GitSnapshot } from "../repo/workspace.js";
+import {
+  isWithinRoot,
+  normalizeRepoRelative,
+  type CodebaseIndex,
+} from "./codebase-index.js";
+import { extractErrorSignature } from "./diagnostics.js";
+import { isMemoryFresh, StatHashCache } from "./impact.js";
 
 export interface MemoryContextOptions {
   limit?: number;
@@ -468,4 +476,299 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Number.isFinite(value)
     ? Math.max(minimum, Math.min(maximum, value))
     : minimum;
+}
+
+export interface HostContextData {
+  annotations?: ReadonlyArray<{
+    targetKind: string;
+    targetKey: string;
+    summary: string;
+  }>;
+  pinnedLinks?: ReadonlyArray<{
+    sourcePath: string;
+    targetPath: string;
+    relationKind: string;
+    note: string;
+  }>;
+}
+
+export interface ScopedMemoryExtensionOptions {
+  store: Pick<
+    RookStore,
+    "listMemories" | "recordMemoryOutcome" | "getMemoryCaptureSettings"
+  >;
+  repoId: string;
+  root: string;
+  codebaseIndex?: CodebaseIndex;
+  statCache?: StatHashCache;
+  hostContext?: HostContextData;
+  onSupplied?: (memoryIds: readonly string[]) => void;
+}
+
+const FILE_INSPECTION_TOOLS = new Set(["read", "edit", "write"]);
+const MAX_SCOPED_NOTE_CHARS = 440;
+
+export function createScopedMemoryExtension(
+  options: ScopedMemoryExtensionOptions,
+): InlineExtension {
+  const statCache = options.statCache ?? new StatHashCache();
+  const injectedPaths = new Set<string>();
+  const injectedErrors = new Set<string>();
+  const penalizedThisSession = new Set<string>();
+  let lastErrorDelivery: { memoryId: string; fingerprint: string } | undefined;
+
+  const annotationByFile = new Map<string, string>();
+  const linksByFile = new Map<
+    string,
+    Array<{ other: string; kind: string; note: string }>
+  >();
+  for (const ann of options.hostContext?.annotations ?? []) {
+    if (ann.targetKind === "file" && ann.summary.trim()) {
+      annotationByFile.set(
+        normalizeRepoRelative(ann.targetKey),
+        ann.summary.trim(),
+      );
+    }
+  }
+  for (const link of options.hostContext?.pinnedLinks ?? []) {
+    const src = normalizeRepoRelative(link.sourcePath);
+    const dst = normalizeRepoRelative(link.targetPath);
+    const listA = linksByFile.get(src) ?? [];
+    listA.push({ other: dst, kind: link.relationKind, note: link.note });
+    linksByFile.set(src, listA);
+    if (src !== dst) {
+      const listB = linksByFile.get(dst) ?? [];
+      listB.push({ other: src, kind: link.relationKind, note: link.note });
+      linksByFile.set(dst, listB);
+    }
+  }
+
+  return {
+    name: "rook-scoped-memory",
+    factory(pi) {
+      pi.on("session_start", () => {
+        injectedPaths.clear();
+        injectedErrors.clear();
+        penalizedThisSession.clear();
+        lastErrorDelivery = undefined;
+      });
+      pi.on("before_agent_start", (event) => {
+        if (event.messageType === "user") {
+          penalizedThisSession.clear();
+        }
+      });
+
+      pi.on("tool_result", async (event) => {
+        const optedOut = options.store.getMemoryCaptureSettings(
+          options.repoId,
+        ).optedOut;
+
+        if (
+          FILE_INSPECTION_TOOLS.has(event.toolName) &&
+          !event.isError &&
+          typeof event.input.path === "string"
+        ) {
+          const absTarget = resolve(options.root, event.input.path);
+          if (!isWithinRoot(options.root, absTarget)) return;
+          const relPath = normalizeRepoRelative(
+            relative(options.root, absTarget),
+          );
+          if (!relPath || isAbsolute(relPath) || injectedPaths.has(relPath)) {
+            return;
+          }
+          injectedPaths.add(relPath);
+
+          const lines: string[] = [];
+          const suppliedIds: string[] = [];
+
+          const rels = options.codebaseIndex?.getFileRelationships(relPath);
+          if (rels) {
+            if (rels.importers.length > 0) {
+              lines.push(`Callers: ${rels.importers.slice(0, 3).join(", ")}`);
+            }
+            if (rels.coChanges.length > 0) {
+              lines.push(
+                `Co-changed: ${rels.coChanges
+                  .slice(0, 2)
+                  .map((c) => c.path)
+                  .join(", ")}`,
+              );
+            }
+            if (rels.siblingTest) {
+              lines.push(`Test: ${rels.siblingTest}`);
+            }
+          }
+
+          const fileNote = annotationByFile.get(relPath);
+          if (fileNote) {
+            lines.push(`Guardrail: ${truncateInline(fileNote, 140)}`);
+          }
+          const pinnedLinks = linksByFile.get(relPath);
+          if (pinnedLinks?.length) {
+            lines.push(
+              `Links: ${pinnedLinks
+                .slice(0, 2)
+                .map((l) => `${l.kind}:${l.other}`)
+                .join(", ")}`,
+            );
+          }
+
+          if (!optedOut) {
+            const matches = await findMatchingPathMemories(
+              options.store,
+              options.repoId,
+              options.root,
+              relPath,
+              statCache,
+            );
+            for (const memory of matches.slice(0, 2)) {
+              lines.push(`Note: ${truncateInline(memory.body, 150)}`);
+              suppliedIds.push(memory.id);
+              options.store.recordMemoryOutcome(memory.id, "hit");
+            }
+          }
+
+          if (lines.length === 0) return;
+          if (suppliedIds.length > 0) options.onSupplied?.(suppliedIds);
+
+          const block = `<codebase_context path="${escapeXml(relPath)}">\n${escapeXml(
+            truncateInline(lines.join("\n"), MAX_SCOPED_NOTE_CHARS),
+          )}\n</codebase_context>`;
+          return {
+            content: [
+              ...event.content,
+              { type: "text" as const, text: `\n\n${block}` },
+            ],
+          };
+        }
+
+        if (event.toolName === "bash") {
+          if (!event.isError) {
+            lastErrorDelivery = undefined;
+            return;
+          }
+          if (optedOut) return;
+
+          const output = event.content
+            .filter((part) => part.type === "text")
+            .map((part) => part.text)
+            .join("\n");
+          const { fingerprint } = extractErrorSignature(output);
+
+          if (
+            lastErrorDelivery &&
+            lastErrorDelivery.fingerprint === fingerprint &&
+            !penalizedThisSession.has(lastErrorDelivery.memoryId)
+          ) {
+            penalizedThisSession.add(lastErrorDelivery.memoryId);
+            options.store.recordMemoryOutcome(
+              lastErrorDelivery.memoryId,
+              "miss",
+            );
+          }
+
+          if (injectedErrors.has(fingerprint)) return;
+
+          const match = await findMatchingErrorMemory(
+            options.store,
+            options.repoId,
+            options.root,
+            fingerprint,
+            statCache,
+          );
+          if (!match) return;
+
+          injectedErrors.add(fingerprint);
+          lastErrorDelivery = { memoryId: match.id, fingerprint };
+          options.store.recordMemoryOutcome(match.id, "hit");
+          options.onSupplied?.([match.id]);
+
+          const block = `<rook_memory scope="error">\n${escapeXml(
+            truncateInline(match.body, 280),
+          )}\n</rook_memory>`;
+          return {
+            content: [
+              ...event.content,
+              { type: "text" as const, text: `\n\n${block}` },
+            ],
+          };
+        }
+      });
+    },
+  };
+}
+
+async function findMatchingPathMemories(
+  store: Pick<RookStore, "listMemories">,
+  repoId: string,
+  root: string,
+  relPath: string,
+  statCache: StatHashCache,
+): Promise<MemoryEntry[]> {
+  const candidates = store
+    .listMemories(repoId)
+    .filter(
+      (memory) =>
+        memory.status === "verified" &&
+        !memory.errorFingerprint &&
+        (matchesScopeGlob(memory.scopeGlob, relPath) ||
+          memory.evidence.some(
+            (e) => e.path != null && normalizeRepoRelative(e.path) === relPath,
+          )),
+    );
+  const fresh: MemoryEntry[] = [];
+  for (const memory of candidates) {
+    if (await isMemoryFresh(root, memory, statCache)) fresh.push(memory);
+  }
+  return fresh;
+}
+
+async function findMatchingErrorMemory(
+  store: Pick<RookStore, "listMemories">,
+  repoId: string,
+  root: string,
+  fingerprint: string,
+  statCache: StatHashCache,
+): Promise<MemoryEntry | undefined> {
+  const candidates = store
+    .listMemories(repoId)
+    .filter(
+      (memory) =>
+        (memory.status === "verified" || memory.status === "possibly_stale") &&
+        memory.errorFingerprint === fingerprint,
+    )
+    .sort(
+      (a, b) =>
+        (b.hitCount ?? 0) - (a.hitCount ?? 0) || b.confidence - a.confidence,
+    );
+  for (const memory of candidates) {
+    if (await isMemoryFresh(root, memory, statCache)) return memory;
+  }
+  return undefined;
+}
+
+export function matchesScopeGlob(
+  scopeGlob: string | null | undefined,
+  relPath: string,
+): boolean {
+  if (!scopeGlob) return false;
+  const normGlob = normalizeRepoRelative(scopeGlob);
+  const normPath = normalizeRepoRelative(relPath);
+  if (normGlob.endsWith("/**")) {
+    const prefix = normGlob.slice(0, -3);
+    return normPath === prefix || normPath.startsWith(`${prefix}/`);
+  }
+  if (normGlob.endsWith("/*")) {
+    const dir = normGlob.slice(0, -2);
+    const parent = normPath.includes("/")
+      ? normPath.slice(0, normPath.lastIndexOf("/"))
+      : "";
+    return parent === dir;
+  }
+  return normPath === normGlob;
+}
+
+function truncateInline(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, Math.max(0, maxChars - 1))}…`;
 }

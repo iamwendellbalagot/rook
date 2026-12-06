@@ -1243,6 +1243,17 @@ export function createRookTui(options: RookTuiOptions): RookTuiController {
         );
         return;
       }
+      case "promote": {
+        if (!args[0]) {
+          appendText("Usage: /memory promote <memory-id>", "error");
+          return;
+        }
+        appendText(
+          safeTerminalText(await memory.promoteToAgentsMd(args[0])),
+          "muted",
+        );
+        return;
+      }
       case "forget": {
         if (!args[0] || args[1]?.toLowerCase() !== "confirm") {
           appendText("Usage: /memory forget <memory-id> confirm", "error");
@@ -1258,7 +1269,7 @@ export function createRookTui(options: RookTuiOptions): RookTuiController {
       }
       default:
         appendText(
-          "Usage: /memory [status|show|supplied|detail <id>|verify <id> [confirm]|refresh|pause|resume|opt-out|opt-in|pending|confirm <id>|cancel <id>|forget <id> confirm]. Review a memory claim and its evidence before running `/memory verify <id> confirm`. Use `remember: <claim>` in a prompt to request a memory, then confirm its pending ID.",
+          "Usage: /memory [status|show|supplied|detail <id>|verify <id> [confirm]|promote <id>|refresh|pause|resume|opt-out|opt-in|pending|confirm <id>|cancel <id>|forget <id> confirm]. Review a memory claim and its evidence before running `/memory verify <id> confirm`. Use `remember: <claim>` in a prompt to request a memory, then confirm its pending ID.",
           "muted",
         );
     }

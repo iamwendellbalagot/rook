@@ -23,6 +23,11 @@ import {
   inspectInstalledSkill,
 } from "./capabilities.js";
 import { ROOK_PACKAGE_VERSION } from "../version.js";
+import type { HostContextData } from "../memory/context.js";
+import {
+  initializeWorkspaceMemoryRuntime,
+  type WorkspaceMemoryRuntime,
+} from "../memory/orientation.js";
 import { EventJournal } from "./event-journal.js";
 import {
   MAX_LINE_BYTES,
@@ -119,6 +124,7 @@ export async function runStdioProtocol(
   let nextPermissionId = 0;
   let nextAuthPromptId = 0;
   let gateway: AgentGateway | undefined;
+  let memoryRuntime: WorkspaceMemoryRuntime | undefined;
   let unsubscribe: (() => void) | undefined;
   let workspaceId: string | undefined;
   let sessionId: string | undefined;
@@ -436,6 +442,22 @@ export async function runStdioProtocol(
         initializing = true;
         const cwd = await realpath(resolve(options.cwd ?? process.cwd()));
         workspacePath = cwd;
+        const hostContext =
+          options.isolatedReview !== true
+            ? parseHostContext(params.hostContext)
+            : undefined;
+        if (options.isolatedReview !== true && !options.createGateway) {
+          try {
+            memoryRuntime = await initializeWorkspaceMemoryRuntime({
+              cwd,
+              ...(hostContext ? { hostContext } : {}),
+            });
+          } catch (error) {
+            options.onError?.(
+              `Workspace memory initialization skipped: ${errorMessage(error)}`,
+            );
+          }
+        }
         const factory =
           options.createGateway ??
           ((workspace, sessionDir) =>
@@ -444,6 +466,16 @@ export async function runStdioProtocol(
               ...(options.autoApprove !== undefined
                 ? { autoApprove: options.autoApprove }
                 : {}),
+              ...(memoryRuntime
+                ? {
+                    workspaceOrientation: memoryRuntime.workspaceOrientation,
+                    codebaseIndex: memoryRuntime.codebaseIndex,
+                    memoryCapture: memoryRuntime.memoryCapture,
+                    scopedMemoryFactory: (onSupplied) =>
+                      memoryRuntime!.createScopedExtension(onSupplied),
+                  }
+                : {}),
+              ...(hostContext ? { hostContext } : {}),
               // Laplace manages cross-model post-Build interrogation in the Dock.
               autoInterrogate: false,
               // Tool scope is fixed for the lifetime of the stdio process:
@@ -1184,6 +1216,11 @@ export async function runStdioProtocol(
       await gateway.dispose();
       gateway = undefined;
     }
+    if (memoryRuntime) {
+      await memoryRuntime.memoryCapture.flush().catch(() => undefined);
+      memoryRuntime.store.close();
+      memoryRuntime = undefined;
+    }
   };
 
   let lineBytes = 0;
@@ -1301,4 +1338,63 @@ export async function* readProtocolLines(
       yield new Error("Protocol frame exceeds 1 MiB.");
     else yield content.toString("utf8");
   }
+}
+
+function parseHostContext(raw: unknown): HostContextData | undefined {
+  if (!isObject(raw)) return undefined;
+  const annotations: Array<{
+    targetKind: string;
+    targetKey: string;
+    summary: string;
+  }> = [];
+  if (Array.isArray(raw.annotations)) {
+    for (const item of raw.annotations.slice(0, 32)) {
+      if (!isObject(item)) continue;
+      const targetKind =
+        typeof item.targetKind === "string"
+          ? item.targetKind.trim().slice(0, 32)
+          : "";
+      const targetKey =
+        typeof item.targetKey === "string"
+          ? item.targetKey.trim().slice(0, 260)
+          : "";
+      const summary =
+        typeof item.summary === "string"
+          ? item.summary.trim().slice(0, 240)
+          : "";
+      if (targetKind && targetKey && summary) {
+        annotations.push({ targetKind, targetKey, summary });
+      }
+    }
+  }
+  const pinnedLinks: Array<{
+    sourcePath: string;
+    targetPath: string;
+    relationKind: string;
+    note: string;
+  }> = [];
+  if (Array.isArray(raw.pinnedLinks)) {
+    for (const item of raw.pinnedLinks.slice(0, 32)) {
+      if (!isObject(item)) continue;
+      const sourcePath =
+        typeof item.sourcePath === "string"
+          ? item.sourcePath.trim().slice(0, 260)
+          : "";
+      const targetPath =
+        typeof item.targetPath === "string"
+          ? item.targetPath.trim().slice(0, 260)
+          : "";
+      const relationKind =
+        typeof item.relationKind === "string"
+          ? item.relationKind.trim().slice(0, 48)
+          : "related";
+      const note =
+        typeof item.note === "string" ? item.note.trim().slice(0, 160) : "";
+      if (sourcePath && targetPath) {
+        pinnedLinks.push({ sourcePath, targetPath, relationKind, note });
+      }
+    }
+  }
+  if (annotations.length === 0 && pinnedLinks.length === 0) return undefined;
+  return { annotations, pinnedLinks };
 }

@@ -111,9 +111,11 @@ import {
   type ReadOnlyReviewDiagnostics,
 } from "../pi/read-only-review.js";
 import {
-  createMemoryContextExtension,
+  type HostContextData,
   type RetrievedMemoryContext,
+  createMemoryContextExtension,
 } from "../memory/context.js";
+import type { CodebaseIndex } from "../memory/codebase-index.js";
 import {
   createRepositoryInstructionsExtension,
   loadRepositoryInstructions,
@@ -180,6 +182,12 @@ export interface RookAgentGatewayOptions {
   memoryContext?: (
     prompt: string,
   ) => RetrievedMemoryContext | Promise<RetrievedMemoryContext>;
+  workspaceOrientation?: string;
+  codebaseIndex?: CodebaseIndex;
+  scopedMemoryFactory?: (
+    onSupplied: (ids: readonly string[]) => void,
+  ) => InlineExtension;
+  hostContext?: HostContextData;
   repositoryInstructions?: (
     prompt: string,
   ) => RepositoryInstructions | Promise<RepositoryInstructions>;
@@ -298,7 +306,7 @@ export async function createRookAgentGateway(
   const bashTool = createNativeBashTool(cwd);
   const inspectTool = createPlanInspectionTool(cwd);
   const searchTool = createWorkspaceSearchTool(cwd);
-  const mapTool = createWorkspaceMapTool(cwd);
+  const mapTool = createWorkspaceMapTool(cwd, options.codebaseIndex);
   const codeTool = createCodeIntelligenceTool(cwd);
   const impactTool = createChangeImpactTool(cwd, policyConfig);
   const taskTool = createTaskStateTool(taskState);
@@ -468,6 +476,19 @@ export async function createRookAgentGateway(
     extensions.register(options.memoryCapture.createExtension());
   }
 
+  if (
+    options.scopedMemoryFactory &&
+    !options.ephemeralSession &&
+    !options.isolatedEvaluation
+  ) {
+    extensions.register(
+      options.scopedMemoryFactory((ids) => {
+        lastSuppliedMemoryIds = ids;
+        emit({ type: "memory_supplied", ids });
+      }),
+    );
+  }
+
   extensions.register(createTaskStateExtension(taskState));
   extensions.register(
     createCompletionGuardExtension({
@@ -610,6 +631,11 @@ export async function createRookAgentGateway(
         cwd,
         tools: getActiveToolDefinitions(),
         skills: cachedSkills,
+        ...(options.workspaceOrientation &&
+        !options.ephemeralSession &&
+        !options.isolatedEvaluation
+          ? { workspaceOrientation: options.workspaceOrientation }
+          : {}),
       }),
     getActiveTools: () => getActiveToolDefinitions(),
     getSkills: () => cachedSkills,

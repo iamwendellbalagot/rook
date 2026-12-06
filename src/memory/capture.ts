@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { lstat, open, realpath } from "node:fs/promises";
+import { lstat, open, readFile, realpath, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI, InlineExtension } from "../runtime/types.js";
 import {
   isSafeMemoryContent,
@@ -11,10 +11,13 @@ import {
 } from "../db/store.js";
 import type { GitSnapshot, RepositoryIdentity } from "../repo/workspace.js";
 import { captureWorkspaceSnapshot } from "../repo/workspace.js";
+import { extractErrorSignature } from "./diagnostics.js";
+import { normalizeRepoRelative } from "./codebase-index.js";
 import {
   formatMemoryInspection,
   manuallyVerifyMemory,
   reconcileMemoryEvidence,
+  StatHashCache,
   type ReconciliationResult,
 } from "./impact.js";
 
@@ -34,12 +37,30 @@ export interface MemoryCaptureStatus extends MemoryCaptureSettings {
   stale: number;
 }
 
+interface PendingFailureTrace {
+  command: string;
+  summaryLine: string;
+  errorFingerprint: string;
+  editedPaths: string[];
+}
+
+interface ResolvedCycleCandidate {
+  command: string;
+  summaryLine: string;
+  errorFingerprint: string;
+  editedPaths: string[];
+  passingCommand: string;
+}
+
 export class MemoryCaptureManager {
   private prompt: string | undefined;
   private readonly startedFiles = new Map<
     string,
     { path: string; sourceType: "code" }
   >();
+  private readonly statCache = new StatHashCache();
+  private activeFailure: PendingFailureTrace | undefined;
+  private resolvedCycles: ResolvedCycleCandidate[] = [];
   private capturesThisSession = 0;
   private queue: Promise<void> = Promise.resolve();
   private readonly notices = new Set<(notice: string) => void>();
@@ -57,11 +78,15 @@ export class MemoryCaptureManager {
       factory(pi: ExtensionAPI) {
         pi.on("session_start", () => {
           manager.capturesThisSession = 0;
+          manager.activeFailure = undefined;
+          manager.resolvedCycles = [];
         });
         pi.on("before_agent_start", (event) => {
           manager.prompt =
             event.messageType === "user" ? event.prompt : undefined;
           manager.startedFiles.clear();
+          manager.activeFailure = undefined;
+          manager.resolvedCycles = [];
         });
         pi.on("tool_execution_start", (event) => {
           if (!EVIDENCE_TOOLS.has(event.toolName)) return;
@@ -72,6 +97,53 @@ export class MemoryCaptureManager {
               path,
               sourceType: "code",
             });
+        });
+        pi.on("tool_result", (event) => {
+          if (
+            (event.toolName === "edit" || event.toolName === "write") &&
+            !event.isError &&
+            typeof event.input.path === "string" &&
+            manager.activeFailure
+          ) {
+            if (!manager.activeFailure.editedPaths.includes(event.input.path)) {
+              manager.activeFailure.editedPaths.push(event.input.path);
+            }
+            return;
+          }
+          if (
+            event.toolName === "bash" &&
+            typeof event.input.command === "string"
+          ) {
+            const command = event.input.command.trim();
+            if (event.isError) {
+              const output = event.content
+                .filter((part) => part.type === "text")
+                .map((part) => part.text)
+                .join("\n");
+              const sig = extractErrorSignature(output);
+              manager.activeFailure = {
+                command,
+                summaryLine: sig.summaryLine,
+                errorFingerprint: sig.fingerprint,
+                editedPaths: [],
+              };
+            } else if (manager.activeFailure) {
+              const failure = manager.activeFailure;
+              if (
+                failure.editedPaths.length > 0 ||
+                (command && command !== failure.command)
+              ) {
+                manager.resolvedCycles.push({
+                  command: failure.command,
+                  summaryLine: failure.summaryLine,
+                  errorFingerprint: failure.errorFingerprint,
+                  editedPaths: [...failure.editedPaths],
+                  passingCommand: command,
+                });
+                manager.activeFailure = undefined;
+              }
+            }
+          }
         });
         pi.on("tool_execution_end", (event) => {
           if (!EVIDENCE_TOOLS.has(event.toolName)) return;
@@ -85,10 +157,16 @@ export class MemoryCaptureManager {
           const paths = [...manager.startedFiles.entries()]
             .filter(([id]) => id.startsWith("ok:"))
             .map(([, file]) => file.path);
+          const cycles = [...manager.resolvedCycles];
           manager.prompt = undefined;
           manager.startedFiles.clear();
-          if (event.aborted || !prompt) return;
-          manager.enqueue(() => manager.captureSettled(prompt, paths));
+          manager.activeFailure = undefined;
+          manager.resolvedCycles = [];
+          if (event.aborted) return;
+          if (!prompt && cycles.length === 0) return;
+          manager.enqueue(() =>
+            manager.captureSettled(prompt ?? "", paths, cycles),
+          );
         });
       },
     };
@@ -205,12 +283,55 @@ export class MemoryCaptureManager {
     return result.message;
   }
 
+  async promoteToAgentsMd(memoryId: string): Promise<string> {
+    const memory = this.store.getMemory(memoryId);
+    if (
+      !memory ||
+      memory.repoId !== this.repository.id ||
+      memory.status === "deleted"
+    ) {
+      return "No memory matches that ID in this repository.";
+    }
+    const bullet = `- ${normalizeClaim(memory.title)}: ${normalizeClaim(memory.body).slice(0, 240)}`;
+    if (!isSafeMemoryContent(bullet)) {
+      return "Cannot promote memory containing sensitive content.";
+    }
+    const agentsPath = join(this.repository.root, "AGENTS.md");
+    let existing = "";
+    try {
+      const info = await lstat(agentsPath);
+      if (info.isSymbolicLink() || !info.isFile()) {
+        return "AGENTS.md must be a regular file.";
+      }
+      existing = await readFile(agentsPath, "utf8");
+    } catch {
+      existing = "";
+    }
+    if (existing.includes(bullet)) {
+      return "This rule is already present in AGENTS.md.";
+    }
+    const heading = "## Learned Rules";
+    const nextContent = existing.includes(heading)
+      ? `${existing.replace(/\s*$/, "")}\n${bullet}\n`
+      : existing.trim().length > 0
+        ? `${existing.replace(/\s*$/, "")}\n\n${heading}\n${bullet}\n`
+        : `# Repository Rules\n\n${heading}\n${bullet}\n`;
+    await writeFile(agentsPath, nextContent, "utf8");
+    this.store.setMemoryPinned(memory.id, true);
+    return `Promoted memory ${memory.id} to AGENTS.md and pinned it.`;
+  }
+
   async refresh(): Promise<ReconciliationResult> {
     this.snapshot = await captureWorkspaceSnapshot(this.repository);
     if (this.store.getMemoryCaptureSettings(this.repository.id).optedOut) {
       return { checked: 0, refreshed: 0, invalidated: 0, skipped: 0 };
     }
-    return reconcileMemoryEvidence(this.store, this.repository, this.snapshot);
+    return reconcileMemoryEvidence(
+      this.store,
+      this.repository,
+      this.snapshot,
+      this.statCache,
+    );
   }
 
   currentSnapshot(): GitSnapshot | null {
@@ -249,9 +370,18 @@ export class MemoryCaptureManager {
   private async captureSettled(
     prompt: string,
     readPaths: string[],
+    cycles: ResolvedCycleCandidate[] = [],
   ): Promise<void> {
     const settings = this.store.getMemoryCaptureSettings(this.repository.id);
     if (settings.paused || settings.optedOut) return;
+
+    for (const cycle of cycles) {
+      if (this.capturesThisSession >= SESSION_CAPTURE_LIMIT) break;
+      const saved = await this.recordResolvedCycle(cycle);
+      if (saved) this.capturesThisSession += 1;
+    }
+
+    if (!prompt) return;
     const explicitClaim = parseRememberPrompt(prompt);
     if (explicitClaim) {
       if (this.pending().length >= PENDING_CONFIRMATION_LIMIT) {
@@ -308,6 +438,66 @@ export class MemoryCaptureManager {
     );
   }
 
+  private async recordResolvedCycle(
+    cycle: ResolvedCycleCandidate,
+  ): Promise<boolean> {
+    const cleanCmd = normalizeClaim(cycle.command).slice(0, 120);
+    const cleanErr = normalizeClaim(cycle.summaryLine).slice(0, 140);
+    const cleanPass = normalizeClaim(cycle.passingCommand).slice(0, 120);
+    const evidence = await collectEvidence(
+      this.repository.root,
+      cycle.editedPaths,
+      this.snapshot?.headCommit ?? null,
+    );
+    const evidencePaths = evidence
+      .map((item) => item.path)
+      .filter(Boolean) as string[];
+    const scopeGlob = deriveScopeGlob(evidencePaths);
+    const body =
+      evidencePaths.length > 0
+        ? `\`${cleanCmd}\` failed (\`${cleanErr}\`) and passed after editing ${evidencePaths.map((p) => `\`${p}\``).join(", ")}.`
+        : `\`${cleanCmd}\` failed (\`${cleanErr}\`); succeeded with \`${cleanPass}\`.`;
+    const title = makeTitle(`Gotcha: ${cleanErr}`);
+    if (!isSafeMemoryContent(title) || !isSafeMemoryContent(body)) {
+      return false;
+    }
+    const result = this.store.recordMemory({
+      repoId: this.repository.id,
+      kind: "gotcha",
+      title,
+      body,
+      semanticKey: `${cycle.errorFingerprint}:${scopeGlob ?? "cmd"}`,
+      status: "verified",
+      confidence: 0.9,
+      sourceClass: evidencePaths.length > 0 ? "test" : "code",
+      scopeGlob: scopeGlob ?? null,
+      errorFingerprint: cycle.errorFingerprint,
+      validAtCommit: this.snapshot?.headCommit ?? null,
+      evidence:
+        evidence.length > 0
+          ? evidence
+          : [
+              {
+                sourceType: "commit",
+                commitSha: this.snapshot?.headCommit ?? null,
+              },
+            ],
+    });
+    if (!result.created && result.memory.status === "stale") {
+      this.store.reviseMemory(
+        result.memory.id,
+        {
+          body,
+          status: "verified",
+          validAtCommit: this.snapshot?.headCommit ?? null,
+        },
+        "Re-verified after a subsequent fail -> fix -> pass resolution.",
+        "self-healing",
+      );
+    }
+    return result.created;
+  }
+
   private notify(notice: string): void {
     this.noticeQueue.push(notice);
     if (this.noticeQueue.length > 10) this.noticeQueue.shift();
@@ -348,6 +538,29 @@ function classifyKind(statement: string): string {
 function makeTitle(statement: string): string {
   const normalized = statement.replace(/\s+/g, " ").replace(/[.!?]+$/, "");
   return normalized.length <= 180 ? normalized : `${normalized.slice(0, 177)}…`;
+}
+
+function deriveScopeGlob(paths: readonly string[]): string | undefined {
+  if (paths.length === 0) return undefined;
+  const dirs = paths.map((p) => {
+    const d = normalizeRepoRelative(dirname(p));
+    return d === "." ? "" : d;
+  });
+  let commonParts = dirs[0]!.split("/").filter(Boolean);
+  for (const dir of dirs.slice(1)) {
+    const parts = dir.split("/").filter(Boolean);
+    let len = 0;
+    while (
+      len < commonParts.length &&
+      len < parts.length &&
+      commonParts[len] === parts[len]
+    ) {
+      len += 1;
+    }
+    commonParts = commonParts.slice(0, len);
+  }
+  if (commonParts.length === 0) return undefined;
+  return `${commonParts.join("/")}/**`;
 }
 
 function normalizeClaim(value: string): string {

@@ -2,10 +2,9 @@ import { stdin, stdout } from "node:process";
 import { MockAgentGateway } from "./pi/mock-agent-gateway.js";
 import { createPiAgentGateway } from "./pi/pi-agent-gateway.js";
 import type { AgentGateway } from "./pi/agent-gateway.js";
-import { RookStore } from "./db/store.js";
-import { retrieveMemoryContext } from "./memory/context.js";
-import { MemoryCaptureManager } from "./memory/capture.js";
-import { resolveWorkspace } from "./repo/workspace.js";
+import type { resolveWorkspace } from "./repo/workspace.js";
+import { initializeWorkspaceMemoryRuntime } from "./memory/orientation.js";
+import type { MemoryCaptureManager } from "./memory/capture.js";
 import {
   createRepositoryInstructionsExtension,
   loadRepositoryInstructions,
@@ -135,32 +134,13 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   if (!prompt && !stdin.isTTY) {
     throw new Error("Pass a prompt argument when running non-interactively.");
   }
-  const workspace = mock ? undefined : await resolveWorkspace(cwd);
-  const store = workspace ? await RookStore.open() : undefined;
+  const memoryRuntime = mock
+    ? undefined
+    : await initializeWorkspaceMemoryRuntime({ cwd });
+  const workspace = memoryRuntime?.workspace;
+  const store = memoryRuntime?.store;
   try {
-    let memoryCapture: MemoryCaptureManager | undefined;
-    if (workspace && store) {
-      store.saveWorkspace(workspace.repository, workspace.snapshot);
-      memoryCapture = new MemoryCaptureManager(
-        store,
-        workspace.repository,
-        workspace.snapshot,
-      );
-      await memoryCapture.refresh();
-    }
-    const memoryContext =
-      workspace && store
-        ? async (userPrompt: string) => {
-            await memoryCapture?.refresh();
-            return retrieveMemoryContext(
-              store,
-              workspace.repository.id,
-              userPrompt,
-              memoryCapture?.currentSnapshot() ?? workspace.snapshot,
-              { repositoryName: workspace.repository.displayName },
-            );
-          }
-        : undefined;
+    const memoryCapture = memoryRuntime?.memoryCapture;
     let loadedInstructionFiles: string[] | undefined;
     const repositoryInstructionsExtension = workspace
       ? createRepositoryInstructionsExtension(async (userPrompt) => {
@@ -176,7 +156,14 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     const gateway = mock
       ? new MockAgentGateway()
       : await createPiAgentGateway(cwd, {
-          ...(memoryContext ? { memoryContext } : {}),
+          ...(memoryRuntime
+            ? {
+                workspaceOrientation: memoryRuntime.workspaceOrientation,
+                codebaseIndex: memoryRuntime.codebaseIndex,
+                scopedMemoryFactory: (onSupplied) =>
+                  memoryRuntime.createScopedExtension(onSupplied),
+              }
+            : {}),
           ...(repositoryInstructionsExtension
             ? { repositoryInstructionsExtension }
             : {}),
@@ -207,6 +194,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       ...(memoryCapture ? { memoryCapture } : {}),
     });
   } finally {
+    await memoryRuntime?.memoryCapture.flush().catch(() => undefined);
     store?.close();
   }
 }

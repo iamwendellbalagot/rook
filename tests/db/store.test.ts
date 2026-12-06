@@ -82,8 +82,12 @@ describe("Rook SQLite store", () => {
         version: 3,
         name: "memory_capture_controls_and_confirmation",
       },
+      {
+        version: 4,
+        name: "codebase_index_and_scoped_memory",
+      },
     ]);
-    expect(reopened.db.pragma("user_version", { simple: true })).toBe(3);
+    expect(reopened.db.pragma("user_version", { simple: true })).toBe(4);
     expect(reopened.db.pragma("foreign_keys", { simple: true })).toBe(1);
     expect(reopened.db.pragma("journal_mode", { simple: true })).toBe("wal");
     expect(
@@ -402,9 +406,50 @@ describe("Rook SQLite store", () => {
 
     const exported = store.exportJson();
     expect(exported.format).toBe("rook-sqlite-export-v1");
-    expect(exported.schemaVersion).toBe(3);
+    expect(exported.schemaVersion).toBe(4);
     expect(exported.tables).toHaveProperty("repo_snapshots");
+    expect(exported.tables).toHaveProperty("repo_file_index");
+    expect(exported.tables).toHaveProperty("repo_co_changes");
     expect(await readFile(backupPath)).toBeInstanceOf(Buffer);
+    store.close();
+  });
+
+  it("tracks hit/miss outcomes, auto-archives ineffective memories, and caps active unpinned items at 20", async () => {
+    const directory = await tempDirectory();
+    const store = await RookStore.open(join(directory, "state.sqlite"));
+    store.saveWorkspace(repository(), null);
+
+    const saved = store.recordMemory(
+      memory({
+        kind: "gotcha",
+        title: "Cargo missing symbol",
+        errorFingerprint: "deadbeef12345678",
+        scopeGlob: "src-tauri/**",
+      }),
+    ).memory;
+    expect(saved.errorFingerprint).toBe("deadbeef12345678");
+    expect(saved.scopeGlob).toBe("src-tauri/**");
+
+    const hit = store.recordMemoryOutcome(saved.id, "hit");
+    expect(hit?.hitCount).toBe(1);
+    const miss1 = store.recordMemoryOutcome(saved.id, "miss");
+    expect(miss1?.status).toBe("verified");
+    const miss2 = store.recordMemoryOutcome(saved.id, "miss");
+    expect(miss2?.status).toBe("stale");
+
+    // Fill past MAX_ACTIVE_MEMORIES_PER_REPO (20) and verify LRU eviction preserves capped count
+    for (let i = 0; i < 23; i += 1) {
+      store.recordMemory(
+        memory({
+          title: `Convention rule ${i}`,
+          semanticKey: `rule-${i}`,
+        }),
+      );
+    }
+    const activeVerified = store
+      .listMemories("repo-1")
+      .filter((m) => m.status === "verified");
+    expect(activeVerified.length).toBeLessThanOrEqual(20);
     store.close();
   });
 });

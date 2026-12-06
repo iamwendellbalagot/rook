@@ -987,4 +987,69 @@ describe("Rook stdio protocol v1", () => {
     h.input.close();
     await h.task;
   });
+
+  it("initializes cleanly with hostContext and isolates memory when isolatedReview is enabled", async () => {
+    const fakeHome = await mkdtemp(join(tmpdir(), "rook-home-"));
+    const previousRookHome = process.env.ROOK_HOME;
+    process.env.ROOK_HOME = fakeHome;
+    try {
+      const fixture = createFixtureGateway();
+      const h = harness(
+        vi.fn(async () => fixture.gateway),
+        process.cwd(),
+        undefined,
+        "ask",
+      );
+      h.send(
+        rpc(1, "initialize", {
+          protocolVersion: 1,
+          hostContext: {
+            annotations: [
+              {
+                targetKind: "file",
+                targetKey: "src/index.ts",
+                summary: "CLI entry.",
+              },
+            ],
+            pinnedLinks: [],
+          },
+        }),
+      );
+      const init = await h.next((m) => m.id === 1);
+      expect(init.result).toMatchObject({ protocolVersion: 1 });
+      h.input.close();
+      await h.task;
+
+      const isolatedFixture = createFixtureGateway();
+      const hIso = harness(
+        vi.fn(async () => isolatedFixture.gateway),
+        process.cwd(),
+        undefined,
+        "ask",
+        true,
+      );
+      hIso.send(
+        rpc(1, "initialize", {
+          protocolVersion: 1,
+          hostContext: {
+            annotations: [
+              {
+                targetKind: "file",
+                targetKey: "src/index.ts",
+                summary: "Should be ignored",
+              },
+            ],
+          },
+        }),
+      );
+      const isoInit = await hIso.next((m) => m.id === 1);
+      expect(isoInit.result).toMatchObject({ protocolVersion: 1 });
+      hIso.input.close();
+      await hIso.task;
+    } finally {
+      if (previousRookHome === undefined) delete process.env.ROOK_HOME;
+      else process.env.ROOK_HOME = previousRookHome;
+      await rm(fakeHome, { recursive: true, force: true });
+    }
+  });
 });

@@ -2,16 +2,20 @@ import type {
   BeforeAgentStartEvent,
   BeforeAgentStartEventResult,
   ExtensionAPI,
+  ToolResultEvent,
 } from "../../src/runtime/types.js";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RookStore, type MemoryDraft } from "../../src/db/store.js";
+import { CodebaseIndex } from "../../src/memory/codebase-index.js";
 import {
   createMemoryContextExtension,
+  createScopedMemoryExtension,
   retrieveMemoryContext,
 } from "../../src/memory/context.js";
+import { extractErrorSignature } from "../../src/memory/diagnostics.js";
 import type {
   GitSnapshot,
   RepositoryIdentity,
@@ -413,5 +417,195 @@ describe("repository memory retrieval and context", () => {
     expect(supplied).toHaveBeenCalledExactlyOnceWith(["memory-1"]);
     expect(userEvent.systemPrompt).toBe("base system prompt");
     expect(compose).toHaveBeenCalledTimes(2);
+  });
+
+  it("injects codebase relationships, Laplace notes, and error memory just in time and auto-retires unhelpful fixes", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rook-scoped-"));
+    directories.push(dir);
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "src/hub.ts"), "export const x = 1;\n");
+
+    const store = await RookStore.open(join(dir, "state.sqlite"));
+    const repo: RepositoryIdentity = {
+      id: "repo-scoped",
+      logicalId: "repo-scoped",
+      kind: "git",
+      root: dir,
+      displayName: "scoped",
+      remoteFingerprint: null,
+    };
+    store.saveWorkspace(repo, null);
+
+    const errText = "Compiling...\nError: cannot find macro __cmd__ping";
+    const { fingerprint } = extractErrorSignature(errText);
+    const savedErrorMemory = store.recordMemory({
+      repoId: repo.id,
+      kind: "gotcha",
+      title: "Gotcha: missing macro",
+      body: "Register #[tauri::command] at module root before generate_handler!.",
+      status: "verified",
+      confidence: 0.9,
+      sourceClass: "test",
+      errorFingerprint: fingerprint,
+      evidence: [{ path: "src/hub.ts", sourceType: "code" }],
+    }).memory;
+
+    const index = new CodebaseIndex(
+      [
+        {
+          repoId: repo.id,
+          path: "src/hub.ts",
+          mtimeMs: 1,
+          sizeBytes: 18,
+          symbols: ["x"],
+          imports: [],
+          isTest: false,
+          updatedAt: "2026-12-07T00:00:00.000Z",
+        },
+        {
+          repoId: repo.id,
+          path: "src/caller.ts",
+          mtimeMs: 1,
+          sizeBytes: 18,
+          symbols: ["call"],
+          imports: ["src/hub.ts"],
+          isTest: false,
+          updatedAt: "2026-12-07T00:00:00.000Z",
+        },
+        {
+          repoId: repo.id,
+          path: "src/hub.test.ts",
+          mtimeMs: 1,
+          sizeBytes: 18,
+          symbols: [],
+          imports: ["src/hub.ts"],
+          isTest: true,
+          updatedAt: "2026-12-07T00:00:00.000Z",
+        },
+        {
+          repoId: repo.id,
+          path: "src-tauri/src/lib.rs",
+          mtimeMs: 1,
+          sizeBytes: 18,
+          symbols: ["run"],
+          imports: [],
+          isTest: false,
+          updatedAt: "2026-12-07T00:00:00.000Z",
+        },
+      ],
+      [
+        {
+          repoId: repo.id,
+          headCommit: "h1",
+          pathA: "src/hub.ts",
+          pathB: "src-tauri/src/lib.rs",
+          coChangeCount: 3,
+        },
+      ],
+    );
+
+    const handlers = new Map<string, (ev: unknown) => unknown>();
+    const supplied = vi.fn();
+    const ext = createScopedMemoryExtension({
+      store,
+      repoId: repo.id,
+      root: dir,
+      codebaseIndex: index,
+      hostContext: {
+        annotations: [
+          {
+            targetKind: "file",
+            targetKey: "src/hub.ts",
+            summary: "Shared wire contract hub.",
+          },
+        ],
+        pinnedLinks: [
+          {
+            sourcePath: "src/hub.ts",
+            targetPath: "src-tauri/src/lib.rs",
+            relationKind: "feeds",
+            note: "IPC",
+          },
+        ],
+      },
+      onSupplied: supplied,
+    });
+    if (typeof ext !== "function") {
+      ext.factory({
+        on: (name: string, cb: (ev: unknown) => unknown) =>
+          handlers.set(name, cb),
+      } as unknown as ExtensionAPI);
+    }
+
+    const toolResult = handlers.get("tool_result")!;
+    const readRes1 = (await toolResult({
+      type: "tool_result",
+      toolCallId: "r1",
+      toolName: "read",
+      input: { path: "src/hub.ts" },
+      content: [{ type: "text", text: "export const x = 1;" }],
+      isError: false,
+    } satisfies ToolResultEvent)) as { content: Array<{ text: string }> };
+
+    expect(readRes1.content[1]?.text).toContain("Callers: src/caller.ts");
+    expect(readRes1.content[1]?.text).toContain(
+      "Co-changed: src-tauri/src/lib.rs",
+    );
+    expect(readRes1.content[1]?.text).toContain("Test: src/hub.test.ts");
+    expect(readRes1.content[1]?.text).toContain(
+      "Guardrail: Shared wire contract hub.",
+    );
+    expect(readRes1.content[1]?.text).toContain(
+      "Links: feeds:src-tauri/src/lib.rs",
+    );
+
+    // Second read of same file in session is silent
+    const readRes2 = await toolResult({
+      type: "tool_result",
+      toolCallId: "r2",
+      toolName: "read",
+      input: { path: "src/hub.ts" },
+      content: [{ type: "text", text: "export const x = 1;" }],
+      isError: false,
+    });
+    expect(readRes2).toBeUndefined();
+
+    // Error fingerprint match injects known fix on bash failure
+    const bashFail1 = (await toolResult({
+      type: "tool_result",
+      toolCallId: "b1",
+      toolName: "bash",
+      input: { command: "cargo test" },
+      content: [{ type: "text", text: errText }],
+      isError: true,
+    } satisfies ToolResultEvent)) as { content: Array<{ text: string }> };
+    expect(bashFail1.content[1]?.text).toContain('<rook_memory scope="error">');
+    expect(bashFail1.content[1]?.text).toContain("generate_handler!");
+    expect(supplied).toHaveBeenCalledWith([savedErrorMemory.id]);
+
+    // Repeat identical failure records miss; across two turns auto-archives as stale
+    await toolResult({
+      type: "tool_result",
+      toolCallId: "b2",
+      toolName: "bash",
+      input: { command: "cargo test" },
+      content: [{ type: "text", text: errText }],
+      isError: true,
+    });
+    await handlers.get("before_agent_start")?.({
+      type: "before_agent_start",
+      messageType: "user",
+      prompt: "retry",
+    });
+    await toolResult({
+      type: "tool_result",
+      toolCallId: "b3",
+      toolName: "bash",
+      input: { command: "cargo test" },
+      content: [{ type: "text", text: errText }],
+      isError: true,
+    });
+    expect(store.getMemory(savedErrorMemory.id)?.status).toBe("stale");
+    store.close();
   });
 });

@@ -1,6 +1,81 @@
+import { lstat } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { RookStore, MemoryEntry } from "../db/store.js";
 import { hashSafeWorkspaceFile } from "./capture.js";
 import type { GitSnapshot, RepositoryIdentity } from "../repo/workspace.js";
+
+export interface StatHashEntry {
+  mtimeMs: number;
+  size: number;
+  contentSha256: string;
+}
+
+export class StatHashCache {
+  private readonly entries = new Map<string, StatHashEntry>();
+
+  async hashFile(
+    root: string,
+    relativePath: string,
+  ): Promise<{ path: string; contentSha256: string } | undefined> {
+    const absolute = resolve(root, relativePath);
+    try {
+      const info = await lstat(absolute);
+      if (info.isSymbolicLink() || !info.isFile() || info.nlink > 1) {
+        this.entries.delete(relativePath);
+        return undefined;
+      }
+      const cached = this.entries.get(relativePath);
+      if (
+        cached &&
+        cached.mtimeMs === info.mtimeMs &&
+        cached.size === info.size
+      ) {
+        return { path: absolute, contentSha256: cached.contentSha256 };
+      }
+      const hashed = await hashSafeWorkspaceFile(root, relativePath);
+      if (!hashed) {
+        this.entries.delete(relativePath);
+        return undefined;
+      }
+      this.entries.set(relativePath, {
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        contentSha256: hashed.contentSha256,
+      });
+      return hashed;
+    } catch {
+      this.entries.delete(relativePath);
+      return undefined;
+    }
+  }
+}
+
+export async function isMemoryFresh(
+  root: string,
+  memory: MemoryEntry,
+  statCache = new StatHashCache(),
+): Promise<boolean> {
+  if (
+    memory.status === "stale" ||
+    memory.status === "deleted" ||
+    memory.status === "superseded" ||
+    memory.status === "contradicted"
+  ) {
+    return false;
+  }
+  const fileEvidence = memory.evidence.filter(
+    (item) => item.path && SOURCE_TYPES_WITH_FILES.has(item.sourceType),
+  );
+  if (fileEvidence.length === 0) return true;
+  for (const item of fileEvidence) {
+    const current = await statCache.hashFile(root, item.path!);
+    if (!current) return false;
+    if (item.contentSha256 && item.contentSha256 !== current.contentSha256) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export interface ReconciliationResult {
   checked: number;
@@ -15,6 +90,7 @@ export async function reconcileMemoryEvidence(
   store: Pick<RookStore, "listMemories" | "addMemoryEvidence" | "reviseMemory">,
   repository: RepositoryIdentity,
   snapshot: GitSnapshot | null,
+  statCache = new StatHashCache(),
 ): Promise<ReconciliationResult> {
   const result: ReconciliationResult = {
     checked: 0,
@@ -71,7 +147,7 @@ export async function reconcileMemoryEvidence(
       result.checked += 1;
       let hashPromise = fileHashes.get(evidence.path!);
       if (!hashPromise) {
-        hashPromise = hashSafeWorkspaceFile(repository.root, evidence.path!);
+        hashPromise = statCache.hashFile(repository.root, evidence.path!);
         fileHashes.set(evidence.path!, hashPromise);
       }
       const current = await hashPromise;
@@ -223,6 +299,15 @@ export function formatMemoryInspection(memory: MemoryEntry): string[] {
     `Title: ${memory.title}`,
     `Claim: ${memory.body}`,
     `Source: ${memory.sourceClass} · confidence ${memory.confidence.toFixed(2)}${memory.pinned ? " · pinned" : ""}`,
+    ...(memory.scopeGlob ? [`Scope: ${memory.scopeGlob}`] : []),
+    ...(memory.errorFingerprint
+      ? [`Error fingerprint: ${memory.errorFingerprint}`]
+      : []),
+    ...(memory.hitCount || memory.missCount
+      ? [
+          `Telemetry: ${memory.hitCount ?? 0} hit(s), ${memory.missCount ?? 0} miss(es)`,
+        ]
+      : []),
     `Updated: ${memory.updatedAt}${memory.validAtCommit ? ` · valid at ${memory.validAtCommit}` : ""}`,
     "Evidence:",
   ];

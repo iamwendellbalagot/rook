@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { RookStore } from "../../src/db/store.js";
 import {
+  isMemoryFresh,
   manuallyVerifyMemory,
   reconcileMemoryEvidence,
+  StatHashCache,
 } from "../../src/memory/impact.js";
 import { retrieveMemoryContext } from "../../src/memory/context.js";
 import type {
@@ -351,6 +353,22 @@ describe("Git-aware memory evidence", () => {
       store.forgetRepositoryMemory("other-repo", memoryId, "user request"),
     ).toBe(false);
     expect(store.getMemory(memoryId)).toBeDefined();
+    store.close();
+  });
+
+  it("uses StatHashCache to verify freshness and detect changed evidence quickly", async () => {
+    const { root, store, repository, memoryId } = await setup();
+    const statCache = new StatHashCache();
+    const memory = store.getMemory(memoryId)!;
+
+    expect(await isMemoryFresh(root, memory, statCache)).toBe(true);
+    expect(await isMemoryFresh(root, memory, statCache)).toBe(true);
+
+    await writeFile(
+      join(root, "src", "auth.ts"),
+      "export const AUTH_MODE = 'drifted';\n",
+    );
+    expect(await isMemoryFresh(root, memory, statCache)).toBe(false);
     store.close();
   });
 });
