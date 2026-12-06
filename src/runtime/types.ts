@@ -11,7 +11,7 @@ import type {
  * Replaces `@earendil-works/pi-coding-agent` types (`defineTool`,
  * `InlineExtension`, `ExtensionAPI`, `ExtensionContext`, `ToolResultEvent`,
  * `isBashToolResult`, `isToolCallEventType`) across all Rook tools, policies,
- * memory modules, and PLYTH integrations.
+ * and memory modules.
  */
 
 export interface RookToolResult<TDetails = unknown> {
@@ -359,7 +359,7 @@ export function isToolCallEventType(
   event: ToolCallEvent,
 ): event is ToolCallEvent & {
   toolName: "bash";
-  input: { command: string; timeout?: number; expect?: unknown };
+  input: { command: string; timeout?: number };
 };
 export function isToolCallEventType<TName extends string>(
   toolName: TName,
@@ -376,7 +376,7 @@ export function isBashToolResult(
   event: ToolResultEvent,
 ): event is ToolResultEvent & {
   toolName: "bash";
-  input: { command?: string; timeout?: number; expect?: unknown };
+  input: { command?: string; timeout?: number };
 } {
   return event.toolName === "bash";
 }

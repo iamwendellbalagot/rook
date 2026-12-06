@@ -1,4 +1,3 @@
-import type { ChangeReviewRequest, PlythRuntime } from "./plyth-contracts.js";
 import type {
   AgentEvent,
   AgentGateway,
@@ -323,25 +322,6 @@ export function formatInterrogationTerminalReport(
     if (defect.fix) lines.push(`    Fix: ${defect.fix}`);
   }
   return lines.join("\n");
-}
-
-export function renderPlythReviewReport(
-  plyth: PlythRuntime,
-  response: string,
-  reviewedPaths?: readonly string[],
-  request?: ChangeReviewRequest,
-  limitations: string[] = [],
-): string {
-  if (request) {
-    const result = plyth.bindChangeReviewResult(request, response, limitations);
-    return result.ok
-      ? `${plyth.formatChangeReviewReport(result.value.report)}\n\nScope v${result.value.version}: ${result.value.scope.paths.join(", ")}\nRevision: ${result.value.scope.revision}\nAttribution: ${result.value.scope.attribution}`
-      : `Review report could not be validated (${result.reason}). This is not a clean review; rerun /review simplicity after narrowing or clarifying the scope.`;
-  }
-  const parsed = plyth.parseChangeReviewReport(response, reviewedPaths);
-  return parsed.ok
-    ? plyth.formatChangeReviewReport(parsed.value)
-    : `Review report could not be validated (${parsed.reason}). This is not a clean review; rerun /review simplicity after narrowing or clarifying the scope.`;
 }
 
 export function recentReviewTaskContext(

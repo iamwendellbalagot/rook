@@ -27,7 +27,6 @@ export function createNativeBashTool(
   cwd: string,
   options: {
     sandbox?: boolean;
-    predictions?: boolean;
     onArtifact?: (artifact: string) => void | Promise<void>;
   } = {},
 ) {
@@ -36,11 +35,6 @@ export function createNativeBashTool(
       "Sandboxed Bash was retired; configure host tool permissions explicitly.",
     );
   }
-
-  const predictionDescription =
-    options.predictions === false
-      ? ""
-      : " For test, build, or diagnostic commands, optionally provide expect.outcome (pass, fail, or error) and a short expect.evidence label; this metadata does not change the command.";
 
   const baseParameters = Type.Object({
     command: Type.String({
@@ -55,30 +49,13 @@ export function createNativeBashTool(
         description: `Timeout in seconds (default ${DEFAULT_SHELL_TIMEOUT}, maximum ${MAX_SHELL_TIMEOUT})`,
       }),
     ),
-    expect: Type.Optional(
-      Type.Object(
-        {
-          outcome: Type.Union([
-            Type.Literal("pass"),
-            Type.Literal("fail"),
-            Type.Literal("error"),
-          ]),
-          evidence: Type.Optional(Type.String({ maxLength: 200 })),
-        },
-        { additionalProperties: false },
-      ),
-    ),
   });
-
-  if (options.predictions === false) {
-    delete (baseParameters.properties as Record<string, unknown>).expect;
-  }
 
   return defineTool({
     name: "bash",
     label: "bash",
     promptSnippet: "Run approved terminal commands in build mode.",
-    description: `Execute a bash command in the workspace directory.${predictionDescription} Rook requires Build mode. Commands are checked against configured tool permissions and higher-authority policies. Run bash calls one at a time (chain related checks with && or ;); concurrent bash calls are rejected. Host execution has the user's filesystem and network authority, NOT OS isolation. Output streams live and presentation limits do not kill commands. Timeout defaults to ${DEFAULT_SHELL_TIMEOUT}s; maximum ${MAX_SHELL_TIMEOUT}s.`,
+    description: `Execute a bash command in the workspace directory. Rook requires Build mode. Commands are checked against configured tool permissions and higher-authority policies. Run bash calls one at a time (chain related checks with && or ;); concurrent bash calls are rejected. Host execution has the user's filesystem and network authority, NOT OS isolation. Output streams live and presentation limits do not kill commands. Timeout defaults to ${DEFAULT_SHELL_TIMEOUT}s; maximum ${MAX_SHELL_TIMEOUT}s.`,
     parameters: baseParameters,
     execute: async (_id, input, signal, onUpdate) => {
       const timeout = shellTimeout(input.timeout);

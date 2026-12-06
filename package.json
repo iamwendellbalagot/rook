@@ -1,9 +1,6 @@
 {
   "name": "rook-agent",
   "version": "0.1.6",
-  "rookCapabilities": {
-    "plythIntegration": 1
-  },
   "description": "A coding agent that grows with your codebase.",
   "license": "MIT",
   "type": "module",
@@ -55,13 +52,5 @@
     "tsx": "4.20.6",
     "typescript": "7.0.2",
     "vitest": "5.1.0"
-  },
-  "peerDependencies": {
-    "plyth-core": "^0.1.0"
-  },
-  "peerDependenciesMeta": {
-    "plyth-core": {
-      "optional": true
-    }
   }
 }

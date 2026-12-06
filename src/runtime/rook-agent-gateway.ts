@@ -48,7 +48,6 @@ import { expandSkillCommand, type LoadedSkill } from "./skills-loader.js";
 import {
   createLoopGuardExtension,
   discoverRookSkills,
-  emptyPredictionStats,
   estimateTokens,
   generateRookCompactionSummary,
   pickInitialModel,
@@ -106,7 +105,6 @@ import {
   formatInterrogationTerminalReport,
   parseInterrogationResponse,
   recentReviewTaskContext,
-  renderPlythReviewReport,
   runReadOnlyReview,
   shouldAutoFixInterrogation,
   type ReadOnlyReviewDiagnostics,
@@ -132,17 +130,6 @@ import {
   loadPlaybooks,
   PLAYBOOK_TOOL_NAME,
 } from "../pi/playbooks.js";
-import { createPlythObserveExtension } from "../pi/plyth-observe.js";
-import { createPlythIntegratedExtension } from "../pi/plyth-integrated.js";
-import { resolvePlythMode } from "../pi/plyth-mode.js";
-import {
-  resolvePlythIntegratedMode,
-  writePlythIntegratedMode,
-} from "../pi/plyth-integrated-mode.js";
-import { loadPlythRuntime } from "../pi/plyth-runtime.js";
-import { PlythTraceStore } from "../pi/plyth-trace.js";
-import { plythWorkspaceRevision } from "../pi/plyth-workspace.js";
-import type { SessionPredictionStats } from "../pi/plyth-contracts.js";
 import type { ReviewBudget } from "../pi/review-budget.js";
 import type { PilotRunGuard } from "../eval/pilot-run-guard.js";
 
@@ -236,31 +223,6 @@ export async function createRookAgentGateway(
     }
   };
 
-  // PLYTH setup (optional peer dependency)
-  const requestedIntegratedMode = await resolvePlythIntegratedMode(
-    process.env,
-    cwd,
-    "off",
-  );
-  const requestedPlythMode = resolvePlythMode(process.env);
-  const plythApi =
-    requestedIntegratedMode !== "off" || requestedPlythMode !== "off"
-      ? await loadPlythRuntime(cwd)
-      : undefined;
-  if (requestedIntegratedMode !== "off" && !plythApi) {
-    throw new Error(
-      "PLYTH is enabled for this workspace but is not installed. Run `npx plyth-core install rook --project .` in the workspace, or set ROOK_PLYTH_INTEGRATED=off.",
-    );
-  }
-  const plythIntegratedMode = plythApi ? requestedIntegratedMode : "off";
-  const plythMode = plythApi ? requestedPlythMode : "off";
-  const plythCounter = plythApi ? new plythApi.SessionCounter() : undefined;
-  const plythTrace = new PlythTraceStore(
-    false,
-    undefined,
-    plythApi?.parseTraceRecord,
-  );
-
   // Adapter + models + workspace models.json
   const adapter = options.sharedAdapter ?? new PiAiRuntimeAdapter();
   if (!options.sharedAdapter) {
@@ -332,9 +294,7 @@ export async function createRookAgentGateway(
   // Built-in + Rook tools
   const fileTracker = new FileReadTracker();
   const fsTools = createBuiltinFsTools(cwd, { fileTracker });
-  const bashTool = createNativeBashTool(cwd, {
-    predictions: plythMode !== "off" || plythIntegratedMode !== "off",
-  });
+  const bashTool = createNativeBashTool(cwd);
   const inspectTool = createPlanInspectionTool(cwd);
   const searchTool = createWorkspaceSearchTool(cwd);
   const mapTool = createWorkspaceMapTool(cwd);
@@ -524,18 +484,6 @@ export async function createRookAgentGateway(
 
   if (options.reviewBudget) {
     extensions.register(options.reviewBudget.extension());
-  }
-
-  if (plythApi && plythIntegratedMode !== "off") {
-    extensions.register(createPlythIntegratedExtension(cwd, plythApi));
-  } else if (plythApi && plythMode !== "off" && plythCounter) {
-    extensions.register(
-      createPlythObserveExtension(plythApi, plythCounter, {
-        feedback: plythMode === "feedback",
-        trace: plythTrace,
-        workspaceRevision: () => plythWorkspaceRevision(cwd),
-      }),
-    );
   }
 
   // Max provider request budget guard (for evals / bounded reviews)
@@ -1155,31 +1103,6 @@ export async function createRookAgentGateway(
       return autoApprove;
     },
 
-    getPlythStats(): SessionPredictionStats {
-      return plythCounter ? plythCounter.snapshot() : emptyPredictionStats();
-    },
-
-    getPlythMode() {
-      return plythIntegratedMode !== "off" ? "integrated" : plythMode;
-    },
-
-    async setPlythIntegratedMode(next: "off" | "integrated"): Promise<string> {
-      await writePlythIntegratedMode(cwd, next);
-      return `PLYTH integrated mode set to ${next} (restart session to apply).`;
-    },
-
-    controlPlythTrace(action) {
-      if (action === "on") {
-        plythTrace.setEnabled(true);
-        return "PLYTH trace enabled.";
-      }
-      if (action === "off") {
-        plythTrace.setEnabled(false);
-        return "PLYTH trace disabled.";
-      }
-      return plythTrace.status();
-    },
-
     async inspectGitChanges(): Promise<string> {
       const root = reviewWorkspaceRoot(cwd);
       return inspectGitWorkspace(root);
@@ -1290,14 +1213,6 @@ export async function createRookAgentGateway(
         usage: result.usage,
         diagnostics: result.diagnostics,
       });
-      if (plythApi && reviewOptions.focus === "simplicity") {
-        return renderPlythReviewReport(
-          plythApi,
-          result.text,
-          files,
-          changeReq ?? undefined,
-        );
-      }
       return result.text;
     },
 

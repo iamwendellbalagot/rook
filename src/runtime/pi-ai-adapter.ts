@@ -588,7 +588,7 @@ function toPiMessages(messages: RookMessage[]): PiMessage[] {
         timestamp: msg.timestamp,
       });
     } else if (msg.role === "custom") {
-      // Custom injected context (memory, instructions, task state, PLYTH, completion guard)
+      // Custom injected context (memory, instructions, task state, completion guard)
       // becomes a user-role context message for the provider.
       result.push({
         role: "user",

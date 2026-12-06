@@ -1,6 +1,12 @@
 # Work Handoff Status
 
-## Current handoff — `agents.md` repository editing & focused-testing guide (2026-12-06)
+## Current handoff — Detached legacy PLYTH v0.1 integration (2026-12-07)
+
+- **Detached PLYTH v0.1 glue (`src/pi/`, `src/runtime/`, `src/tui/`, `package.json`):** Removed the 8 `plyth-*.ts` integration modules (`plyth-contracts`, `plyth-integrated-mode`, `plyth-integrated`, `plyth-mode`, `plyth-observe`, `plyth-runtime`, `plyth-trace`, `plyth-workspace`), removed the optional `plyth-core` peer dependency and `plythIntegration` capability from `package.json`, removed `/plyth`, `/review simplicity`, `bash-tool` prediction schema/guidance, and gateway PLYTH wiring/stats methods, and deleted the 6 PLYTH test files while updating `bash-tool.test.ts`, `read-only-review.test.ts`, and `rook-tui.test.ts`.
+- **Preserved minimalism guidance natively (`src/runtime/prompt-builder.ts`):** Kept the concise 4-sentence minimalism/safeguard guidance directly in `buildBaseSystemPrompt` with zero runtime plumbing. Historical `evals/` remain untouched.
+- **Validation:** Verified zero remaining `plyth` references in `src/`, `tests/`, `package.json`, `README.md`, and `agents.md`, plus `npm run typecheck`, `npm run build`, and focused `vitest run` on modified suites (`bash-tool.test.ts`, `read-only-review.test.ts`, `execution-policy.test.ts`, `rook-tui.test.ts`).
+
+## Previous handoff — `agents.md` repository editing & focused-testing guide (2026-12-06)
 
 - **Repository instructions (`agents.md`):** Clarified focused-testing rules (create/run only the tests necessary for changed files and features; avoid unrelated full suites) and added architecture & editing guidance covering `src/runtime/` (`pi-ai-adapter.ts` isolation, gateway/tool loop boundaries), `src/protocol/` compatibility with `../laplace`, `src/tui/` component/formatter split, tarball/OAuth asset packaging, SQLite ABI note, and preserved harness direction.
 

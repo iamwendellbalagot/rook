@@ -1,7 +1,6 @@
 import type { TaskChecklistItem } from "./task-checklist.js";
 import type { TaskReceiptSummary } from "./task-receipt.js";
 import type { SubagentProfile } from "./subagents.js";
-import type { SessionPredictionStats } from "./plyth-contracts.js";
 import type { InterrogationVerdict } from "./read-only-review.js";
 
 export type AgentEvent =
@@ -313,12 +312,6 @@ export interface AgentGateway {
   setMode(mode: PermissionMode): void;
   setAutoApprove?(enabled: boolean): void;
   getAutoApprove?(): boolean;
-  getPlythStats(): SessionPredictionStats;
-  getPlythMode?(): "off" | "observe" | "feedback" | "prompt" | "integrated";
-  setPlythIntegratedMode?(mode: "off" | "integrated"): Promise<string>;
-  controlPlythTrace?(
-    action: "status" | "on" | "off" | "export" | "clear",
-  ): string;
   inspectGitChanges(): Promise<string>;
   getAutoInterrogate?(): { enabled: boolean; autoFix: boolean };
   setAutoInterrogate?(enabled: boolean, autoFix?: boolean): void;
@@ -326,7 +319,6 @@ export interface AgentGateway {
     target?: "working" | "commit" | "branch";
   }): Promise<string>;
   reviewGitChanges(options?: {
-    focus?: "simplicity";
     taskContext?: string;
     paths?: string[];
     isolatedEvaluation?: boolean;

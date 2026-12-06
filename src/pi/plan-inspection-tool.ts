@@ -11,9 +11,20 @@ import {
 } from "node:fs";
 import { devNull } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { ChangeReviewRequest } from "./plyth-contracts.js";
 import { defineTool } from "../runtime/types.js";
 import { Type } from "typebox";
+
+export interface ChangeReviewRequest {
+  version: 1;
+  taskContext: string;
+  changes: string;
+  scope: {
+    paths: string[];
+    revision: string;
+    attribution: "task-window" | "unknown";
+    limitations: string[];
+  };
+}
 
 const MAX_OUTPUT = 50 * 1024;
 const inspectionSchema = Type.Object(

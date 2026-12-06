@@ -82,7 +82,6 @@ class EventGateway implements AgentGateway {
   verificationUri = "https://login.example.test/device";
   loggedOutProviders: string[] = [];
   modeHistory: PermissionMode[] = [];
-  plythModeChanges: ("off" | "integrated")[] = [];
   forkedEntry?: string;
   compactedInstructions: string | undefined = undefined;
   contextUsage: SessionContextUsage | undefined = {
@@ -286,29 +285,6 @@ class EventGateway implements AgentGateway {
   setMode(mode: PermissionMode): void {
     this.mode = mode;
     this.modeHistory.push(mode);
-  }
-
-  controlPlythTrace(
-    _action: "status" | "on" | "off" | "export" | "clear",
-  ): string {
-    return "PLYTH traces off";
-  }
-
-  async setPlythIntegratedMode(mode: "off" | "integrated"): Promise<string> {
-    this.plythModeChanges.push(mode);
-    return `PLYTH ${mode} saved; restart Rook to apply.`;
-  }
-
-  getPlythStats(): ReturnType<AgentGateway["getPlythStats"]> {
-    return {
-      eligibleCommands: 0,
-      predictedCommands: 0,
-      invalidPredictions: 0,
-      specificPredictions: 0,
-      durationMs: 0,
-      durationSamples: 0,
-      verdicts: { hit: 0, miss: 0, vague: 0, none: 0, unscorable: 0 },
-    };
   }
 
   getPermissionDecisions(): PermissionDecision[] {
@@ -1027,88 +1003,6 @@ describe("Rook TUI shell", () => {
     },
   );
 
-  it("shows PLYTH observe-only counts without running an inference", async () => {
-    const terminal = new FakeTerminal();
-    const gateway = new EventGateway();
-    vi.spyOn(gateway, "getPlythStats").mockReturnValue({
-      eligibleCommands: 4,
-      predictedCommands: 3,
-      invalidPredictions: 1,
-      specificPredictions: 2,
-      durationMs: 1500,
-      durationSamples: 2,
-      verdicts: { hit: 1, miss: 1, vague: 1, none: 1, unscorable: 0 },
-    });
-    const app = createRookTui({
-      cwd: "/workspace/sample-project",
-      gateway,
-      terminal,
-    });
-    const finished = app.start();
-    const sentBefore = gateway.sentPrompts.length;
-    await app.submit("/plyth");
-    const screen = app.tui.render(100).map(stripTerminalSequences).join("\n");
-    expect(screen).toContain(
-      "PLYTH observe-only · eligible 4 · predicted 3 · invalid 1",
-    );
-    expect(screen).toContain(
-      "hit 1 · miss 1 · vague 1 · none 1 · unscorable 0",
-    );
-    expect(screen).toContain("command time 1500ms across 2 commands");
-    expect(gateway.sentPrompts).toHaveLength(sentBefore);
-    app.stop();
-    await finished;
-  });
-
-  it("shows PLYTH status, routes enable/disable and trace controls without inference", async () => {
-    const terminal = new FakeTerminal();
-    const gateway = new EventGateway();
-    const stats = gateway.getPlythStats();
-    vi.spyOn(gateway, "getPlythStats").mockReturnValue({
-      ...stats,
-      baseline: {
-        comparisons: 2,
-        agentCorrect: 1,
-        baselineCorrect: 2,
-        unavailable: 3,
-        invalidations: 1,
-      },
-    });
-    const trace = vi
-      .spyOn(gateway, "controlPlythTrace")
-      .mockReturnValue("PLYTH traces on");
-    const setPlythMode = vi.spyOn(gateway, "setPlythIntegratedMode");
-    const app = createRookTui({
-      cwd: "/workspace/sample-project",
-      gateway,
-      terminal,
-    });
-    const finished = app.start();
-    const before = gateway.sentPrompts.length;
-    await app.submit("/plyth");
-    let screen = app.tui.render(100).map(stripTerminalSequences).join("\n");
-    expect(screen).toContain("agent 1/2 · history 2/2");
-    await app.submit("/plyth enable");
-    expect(setPlythMode).toHaveBeenLastCalledWith("integrated");
-    await app.submit("/plyth disable");
-    expect(setPlythMode).toHaveBeenLastCalledWith("off");
-    await app.submit("/plyth enable prompt");
-    screen = app.tui.render(100).map(stripTerminalSequences).join("\n");
-    expect(screen).toContain("Usage: /plyth");
-    for (const action of ["status", "on", "off", "export", "clear"]) {
-      await app.submit(`/plyth trace ${action}`);
-      expect(trace).toHaveBeenLastCalledWith(action);
-    }
-    await app.submit("/plyth trace typo");
-    screen = app.tui.render(100).map(stripTerminalSequences).join("\n");
-    expect(screen).toContain("Usage: /plyth");
-    expect(trace).toHaveBeenCalledTimes(5);
-    expect(setPlythMode).toHaveBeenCalledTimes(2);
-    expect(gateway.sentPrompts).toHaveLength(before);
-    app.stop();
-    await finished;
-  });
-
   it("shows repository status and diff through /diff without prompting the model", async () => {
     const terminal = new FakeTerminal();
     const gateway = new EventGateway();
@@ -1173,26 +1067,6 @@ describe("Rook TUI shell", () => {
     expect(gateway.sentPrompts).toEqual([]);
     expect(gateway.modeHistory.at(-1)).toBe("build");
     expect(screen).toContain("No actionable findings.");
-
-    terminal.input("\u0003");
-    await finished;
-  });
-
-  it("offers the opt-in PLYTH simplicity review without changing modes", async () => {
-    const terminal = new FakeTerminal();
-    const gateway = new EventGateway();
-    const app = createRookTui({
-      cwd: "/workspace/sample-project",
-      gateway,
-      terminal,
-    });
-    const finished = app.start();
-
-    await app.submit("/build");
-    await app.submit("/review simplicity");
-
-    expect(gateway.reviewOptions).toEqual([{ focus: "simplicity" }]);
-    expect(gateway.modeHistory.at(-1)).toBe("build");
 
     terminal.input("\u0003");
     await finished;

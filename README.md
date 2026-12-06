@@ -79,12 +79,6 @@ Skills live in `.rook/skills/` and `$ROOK_HOME/skills/` (default `~/.rook/skills
 
 Pi MCP configuration lives in `~/.pi/agent/mcp.json` and trusted-project `.pi/mcp.json`; `/mcp` manages servers. Local stdio servers run with host authority; remote servers act through their APIs. Server startup is not sandboxed by tool permissions. MCP calls require Build and their own permissions.
 
-### Optional PLYTH
-
-PLYTH is experimental and opt-in. Core installation/build does not require it or a sibling checkout. Install a compatible package separately, then explicitly select `ROOK_PLYTH_INTEGRATED=prompt|integrated`, or a compatible workspace configuration. `/plyth enable|disable` saves a restart-required selection. `ROOK_PLYTH_INTEGRATED=off` disables integration. Installed API exports are checked before activation; optional tests skip when unavailable/incompatible.
-
-`/review simplicity` explicitly loads compatible PLYTH on demand. Trace persistence remains independently opt-in through `/plyth trace on|off|status|export|clear`. Prior studies did not demonstrate a dynamic coding benefit; no new effectiveness claim is made.
-
 ## Desktop protocol
 
 `rook --stdio [--cwd PATH] [--mode ask|build]` provides experimental newline-delimited JSON-RPC, pinned modes, provider login/model selection, streamed events, sessions, permissions and bounded replay. Arbitrary MCP is not exposed through stdio. See [protocol v1](docs/STDIO_PROTOCOL.md).
@@ -99,6 +93,6 @@ npm run test:harness
 npm test
 ```
 
-`npm run test:pty` and `npm run test:integration` exercise TUI and Pi boundaries. Optional PLYTH tests need a compatible installation. `npm run benchmark:memory` and `npm run benchmark:fts` measure retrieval, not coding quality. Existing offline coding fixtures are documented in `evals/coding/README.md`; historical provider-backed results are not a Claude Code comparison.
+`npm run test:pty` and `npm run test:integration` exercise TUI and Pi boundaries. `npm run benchmark:memory` and `npm run benchmark:fts` measure retrieval, not coding quality. Existing offline coding fixtures are documented in `evals/coding/README.md`; historical provider-backed results are not a Claude Code comparison.
 
 See [harness reliability and remaining gates](docs/HARNESS_RELIABILITY.md), [harness principles](docs/HARNESS_PRINCIPLES.md), and `status.md` for the current handoff. License attribution is in `THIRD_PARTY_NOTICES.md`.

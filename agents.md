@@ -16,7 +16,7 @@
   - **Execution & Tools:** `agent-loop.ts` executes consecutive read-only tools concurrently while serializing mutating, shell (`bash-tool.ts`), and MCP (`mcp-manager.ts`) calls. File state tracking (`file-state.ts`), syntax checks (`syntax-check.ts`), and `fs-tools.ts` live under `src/runtime/tools/`.
 - **JSON-RPC Protocol (`src/protocol/`):** `stdio.ts`, `stdio-helpers.ts`, `capabilities.ts`, `event-journal.ts`.
   - Sibling `../laplace` (`src-tauri/src/rook_service.rs`, `src/features/shell/use-rook-event-stream.ts`) consumes this stdio JSON-RPC protocol and `~/.pi/agent/{models,auth,mcp}.json` + `.pi/mcp.json`. Keep RPC method names, auth prompts, and `AgentEvent` shapes backward-compatible unless updating both repos intentionally.
-- **Policies, Extensions & PLYTH (`src/policy/`, `src/pi/`, `src/memory/`, `src/repo/`):**
+- **Policies, Extensions & Memory (`src/policy/`, `src/pi/`, `src/memory/`, `src/repo/`):**
   - Execution rules, approval persistence, completion guards, and read-only review logic live in `src/pi/` and `src/policy/`.
 - **Interactive TUI (`src/tui/`):** Keep `rook-tui.ts` focused on orchestration/state; place reusable widgets, panels, and formatters in `src/tui/components.ts`, `src/tui/formatters.ts`, or dedicated helpers.
 - **Tarball & OAuth Patching:**
@@ -31,6 +31,5 @@ The user authorized a Claude Code-class workflow with OpenCode-style permissions
 - Host commands have the user's filesystem/network authority. Shell inspection is best-effort approval routing, not isolation. Do not silently migrate sandbox auto-allows to host grants.
 - Default shell and external-directory access require approval. Persist explicit exact project approvals outside repository content and support revocation. Plan mode blocks shell, mutations, MCP, and unknown effects.
 - Focus improvements on verification freshness, streaming output, process supervision, scoped instructions, search, durable handoffs/recovery, client replay, background jobs, and bounded delegation.
-- Keep PLYTH opt-in and core installation independent of a sibling checkout. No effectiveness claims without held-out evidence.
 - Editing subagents and comparative provider evaluations remain gated on validated ownership/recovery and explicit provider budget. Never claim Claude Code parity from unit tests.
 - Preserve Apache-2.0 attribution/notices (`THIRD_PARTY_NOTICES.md`) for adapted sandbox code retained for optional language-server infrastructure.

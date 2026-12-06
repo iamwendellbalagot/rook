@@ -15,7 +15,6 @@ import type {
   ThinkingInfo,
 } from "./agent-gateway.js";
 import type { SubagentProfile } from "./subagents.js";
-import type { SessionPredictionStats } from "./plyth-contracts.js";
 
 export class MockAgentGateway implements AgentGateway {
   private running = false;
@@ -23,16 +22,6 @@ export class MockAgentGateway implements AgentGateway {
     return this.running;
   }
   private readonly handlers = new Set<(event: AgentEvent) => void>();
-
-  getPlythMode(): "observe" {
-    return "observe";
-  }
-  async setPlythIntegratedMode(mode: "off" | "integrated"): Promise<string> {
-    return `PLYTH ${mode} mode is unavailable in the mock gateway.`;
-  }
-  controlPlythTrace(): string {
-    return "PLYTH traces unavailable in the mock gateway.";
-  }
 
   async send(prompt: string): Promise<void> {
     this.running = true;
@@ -132,18 +121,6 @@ export class MockAgentGateway implements AgentGateway {
 
   setMode(_mode: PermissionMode): void {}
 
-  getPlythStats(): SessionPredictionStats {
-    return {
-      eligibleCommands: 0,
-      predictedCommands: 0,
-      invalidPredictions: 0,
-      specificPredictions: 0,
-      durationMs: 0,
-      durationSamples: 0,
-      verdicts: { hit: 0, miss: 0, vague: 0, none: 0, unscorable: 0 },
-    };
-  }
-
   async inspectGitChanges(): Promise<string> {
     return "Git inspection is unavailable in mock mode.";
   }
@@ -159,7 +136,6 @@ export class MockAgentGateway implements AgentGateway {
   }
 
   async reviewGitChanges(_options?: {
-    focus?: "simplicity";
     taskContext?: string;
     paths?: string[];
   }): Promise<string> {

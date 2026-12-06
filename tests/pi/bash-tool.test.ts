@@ -23,24 +23,13 @@ const nodeCommand = (script: string) =>
   `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`;
 
 describe("Rook's Pi bash tool", () => {
-  it("removes prediction schema and guidance when PLYTH is disabled", () => {
-    const tool = createRookBashTool(process.cwd(), {
-      sandbox: false,
-      predictions: false,
-    });
-    expect(tool.parameters.properties).not.toHaveProperty("expect");
-    expect(tool.description).not.toContain("expect.outcome");
-    expect(
-      createRookBashTool(process.cwd(), { sandbox: false }).parameters
-        .properties,
-    ).toHaveProperty("expect");
-  });
-  it("accepts a separate bounded expectation without changing the command", async () => {
+  it("runs a bounded command without altering the command string", async () => {
     const tool = createRookBashTool(process.cwd(), { sandbox: false });
+    expect(tool.parameters.properties).not.toHaveProperty("expect");
     const command = nodeCommand("console.log('unchanged command')");
     const result = await tool.execute(
-      "expected-result",
-      { command, expect: { outcome: "pass", evidence: "unchanged command" } },
+      "unchanged-command",
+      { command },
       undefined,
       undefined,
       {} as never,

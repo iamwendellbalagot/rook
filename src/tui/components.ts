@@ -31,10 +31,6 @@ export const BUILTIN_SLASH_COMMANDS: SlashCommandSuggestion[] = [
   { command: "/login", description: "Sign in to a provider" },
   { command: "/logout", description: "Sign out of a provider" },
   { command: "/settings", description: "Adjust thinking level" },
-  {
-    command: "/plyth",
-    description: "Show status, enable/disable PLYTH, or control traces",
-  },
   { command: "/new", description: "Start a new session" },
   { command: "/sessions", description: "Browse saved sessions" },
   { command: "/resume", description: "Resume a session" },
@@ -52,8 +48,7 @@ export const BUILTIN_SLASH_COMMANDS: SlashCommandSuggestion[] = [
   { command: "/diff", description: "Review current Git changes" },
   {
     command: "/review",
-    description:
-      "Run a read-only review; simplicity questions complexity; --file scopes it",
+    description: "Run a read-only review; --file scopes it",
   },
   {
     command: "/interrogate",

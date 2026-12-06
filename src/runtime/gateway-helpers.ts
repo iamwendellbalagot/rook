@@ -1,4 +1,3 @@
-import type { SessionPredictionStats } from "../pi/plyth-contracts.js";
 import type { TaskChecklistItem } from "../pi/task-checklist.js";
 import type { TaskState } from "../pi/task-state.js";
 import { getRookSkillDirectories } from "../skills/manager.js";
@@ -181,23 +180,4 @@ export async function generateRookCompactionSummary(params: {
     lines.push("Earlier conversation turns were compacted.");
   }
   return lines.join("\n\n");
-}
-
-export function emptyPredictionStats(): SessionPredictionStats {
-  return {
-    eligibleCommands: 0,
-    predictedCommands: 0,
-    invalidPredictions: 0,
-    specificPredictions: 0,
-    durationMs: 0,
-    durationSamples: 0,
-    verdicts: { hit: 0, miss: 0, vague: 0, none: 0, unscorable: 0 },
-    baseline: {
-      comparisons: 0,
-      baselineCorrect: 0,
-      agentCorrect: 0,
-      unavailable: 0,
-      invalidations: 0,
-    },
-  };
 }
