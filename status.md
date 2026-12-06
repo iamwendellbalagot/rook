@@ -1,6 +1,12 @@
 # Work Handoff Status
 
-## Current handoff — Detached legacy PLYTH v0.1 integration (2026-12-07)
+## Current handoff — Integrated PLYTH v0.2.0 circuit breaker & bumped `rook-agent` to `0.1.7` (2026-12-07)
+
+- **Integrated `plyth-core@^0.2.0` cleanly (`src/runtime/gateway-helpers.ts`, `src/runtime/rook-agent-gateway.ts`):** Added `createCircuitBreakerExtension(cwd)` using `plyth-core`'s zero-LLM `CircuitBreaker` to monitor `edit`/`write` diffs and `bash` verification commands (`test`, `typecheck`, `build`, `lint`), appending deterministic warnings/halt guidance directly to `tool_result` output on edit churn, `A -> B -> A` oscillation, repeated failures, error ping-pong, and post-failure integrity bypasses, resetting cleanly on passing checks.
+- **Detached legacy PLYTH v0.1 glue (`26d8dcf`) & preserved minimalism guidance (`src/runtime/prompt-builder.ts`):** Legacy observation/trace/CLI/peer-resolution wrappers remain removed.
+- **Validation & Release:** Bumped `rook-agent` to `0.1.7`, added `tests/runtime/circuit-breaker.test.ts`, verified `npm run lint`, `npm run typecheck`, `npm run build`, `npm run smoke`, focused `vitest run` (`tests/runtime/circuit-breaker.test.ts tests/runtime/runtime-hardening.test.ts tests/pi/execution-policy.test.ts`), and prepared `npm publish`.
+
+## Previous handoff — Detached legacy PLYTH v0.1 integration (2026-12-07)
 
 - **Detached PLYTH v0.1 glue (`src/pi/`, `src/runtime/`, `src/tui/`, `package.json`):** Removed the 8 `plyth-*.ts` integration modules (`plyth-contracts`, `plyth-integrated-mode`, `plyth-integrated`, `plyth-mode`, `plyth-observe`, `plyth-runtime`, `plyth-trace`, `plyth-workspace`), removed the optional `plyth-core` peer dependency and `plythIntegration` capability from `package.json`, removed `/plyth`, `/review simplicity`, `bash-tool` prediction schema/guidance, and gateway PLYTH wiring/stats methods, and deleted the 6 PLYTH test files while updating `bash-tool.test.ts`, `read-only-review.test.ts`, and `rook-tui.test.ts`.
 - **Preserved minimalism guidance natively (`src/runtime/prompt-builder.ts`):** Kept the concise 4-sentence minimalism/safeguard guidance directly in `buildBaseSystemPrompt` with zero runtime plumbing. Historical `evals/` remain untouched.

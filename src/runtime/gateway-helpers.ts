@@ -1,3 +1,4 @@
+import { CircuitBreaker, type CircuitVerdict } from "plyth-core";
 import type { TaskChecklistItem } from "../pi/task-checklist.js";
 import type { TaskState } from "../pi/task-state.js";
 import { getRookSkillDirectories } from "../skills/manager.js";
@@ -54,6 +55,96 @@ export function createLoopGuardExtension() {
         lastFingerprint = fp;
         repeatCount = 1;
       }
+    });
+  };
+}
+
+const VERIFICATION_COMMAND_RE =
+  /(?:^|\s|&&|\|\||;)(?:npm\s+(?:test|run\s+(?:test|typecheck|build|lint|check))\b|pnpm\s+(?:test|typecheck|build|lint|check|vitest|exec\s+vitest)\b|yarn\s+(?:test|typecheck|build|lint)\b|npx\s+(?:vitest|jest|tsc|eslint|prettier)\b|vitest\b|jest\b|pytest\b|python3?\s+-m\s+pytest\b|cargo\s+(?:test|check|clippy|build)\b|go\s+test\b|tsc\b|eslint\b|ruff\b)/i;
+
+export function createCircuitBreakerExtension(
+  cwd: string,
+  options: {
+    breaker?: CircuitBreaker;
+    onTrip?: (verdict: CircuitVerdict) => void;
+  } = {},
+) {
+  const breaker = options.breaker ?? new CircuitBreaker();
+
+  return (pi: ExtensionAPI) => {
+    const resetState = () => {
+      breaker.reset();
+    };
+    pi.on("session_start", resetState);
+    pi.on("session_before_switch", resetState);
+    pi.on("session_before_fork", resetState);
+    pi.on("before_agent_start", (event) => {
+      if (event.messageType === "user") {
+        breaker.reset();
+      }
+    });
+
+    pi.on("tool_result", (event) => {
+      let verdict: CircuitVerdict | undefined;
+
+      if (
+        (event.toolName === "edit" || event.toolName === "write") &&
+        !event.isError
+      ) {
+        const file =
+          typeof event.input.path === "string" ? event.input.path : "";
+        if (!file) return;
+        const details =
+          event.details && typeof event.details === "object"
+            ? (event.details as {
+                diff?: unknown;
+                firstChangedLine?: unknown;
+              })
+            : undefined;
+        const diffText =
+          typeof details?.diff === "string" ? details.diff : undefined;
+        const line =
+          typeof details?.firstChangedLine === "number"
+            ? details.firstChangedLine
+            : 1;
+        const addedText =
+          typeof event.input.newText === "string"
+            ? event.input.newText
+            : typeof event.input.content === "string"
+              ? event.input.content
+              : "";
+        verdict = breaker.recordEdit(
+          {
+            file,
+            ...(diffText ? { diffText } : { addedText }),
+            lineRange: [line, line],
+          },
+          cwd,
+        );
+      } else if (
+        event.toolName === "bash" &&
+        typeof event.input.command === "string" &&
+        VERIFICATION_COMMAND_RE.test(event.input.command)
+      ) {
+        const output = event.content
+          .filter((part) => part.type === "text")
+          .map((part) => part.text)
+          .join("\n");
+        verdict = breaker.recordCheck({
+          command: event.input.command,
+          outcome: event.isError ? "fail" : "pass",
+          output,
+        });
+      }
+
+      if (!verdict || verdict.state === "ok" || !verdict.guidance) return;
+      options.onTrip?.(verdict);
+      return {
+        content: [
+          ...event.content,
+          { type: "text" as const, text: `\n\n${verdict.guidance}` },
+        ],
+      };
     });
   };
 }

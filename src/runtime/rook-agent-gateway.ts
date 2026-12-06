@@ -46,6 +46,7 @@ import { FileReadTracker } from "./tools/file-state.js";
 import { createNativeBashTool } from "./tools/bash-tool.js";
 import { expandSkillCommand, type LoadedSkill } from "./skills-loader.js";
 import {
+  createCircuitBreakerExtension,
   createLoopGuardExtension,
   discoverRookSkills,
   estimateTokens,
@@ -481,6 +482,7 @@ export async function createRookAgentGateway(
     }),
   );
   extensions.register(createLoopGuardExtension());
+  extensions.register(createCircuitBreakerExtension(cwd));
 
   if (options.reviewBudget) {
     extensions.register(options.reviewBudget.extension());
