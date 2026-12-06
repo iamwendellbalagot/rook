@@ -1,6 +1,12 @@
 # Work Handoff Status
 
-## Current handoff — Persistent codebase index, session orientation, and self-healing scoped memory (2026-12-07)
+## Current handoff — Documented live GPT-6 Luna benchmarks & updated Rook README (2026-12-07)
+
+- **Saved live benchmarks (`docs/BENCHMARKS.md`):** Recorded controlled `openai / gpt-6-luna` A/B results covering cross-layer familiarity (`11 -> 6` tool calls, Laplace guardrail accuracy) and `fail -> fix -> pass` auto-capture/recall (`2`-tool / `5,726 ms` recovery vs `11`-tool baseline stall), alongside multi-line diagnostic extraction and Build-loop observations.
+- **Updated `README.md`:** Documented incremental SQLite codebase indexing, `<workspace_orientation>`, self-healing gotcha memory (`/memory promote <id>`), and linked `docs/BENCHMARKS.md`.
+- **Validation:** Verified `npm run lint` (Prettier) and `git diff --check`.
+
+## Previous handoff — Persistent codebase index, session orientation, and self-healing scoped memory (2026-12-07)
 
 - **SQLite schema v4 (`src/db/store.ts`):** Added Migration v4 (`codebase_index_and_scoped_memory`) with `scope_glob`, `error_fingerprint`, `last_triggered_at`, `hit_count`, `miss_count`, partial index `idx_memory_repo_fingerprint`, `repo_file_index`, `repo_co_changes`, and `repositories.co_change_head`. Added `recordMemoryOutcome` (auto-archiving ineffective hints at 2 misses) and a 20-active-unpinned LRU cap per repo.
 - **Incremental Codebase Index & Session Orientation (`src/memory/{codebase-index,orientation}.ts`, `src/pi/workspace-map-tool.ts`, `src/runtime/prompt-builder.ts`):** Indexed source symbols, TS/JS/Rust/Python internal imports, sibling tests, and `HEAD`-gated `git log` co-changes using `(mtime_ms, size_bytes)` incremental sync; built bounded (`<= 1,200` chars) static `<workspace_orientation>` for `buildBaseSystemPrompt()`; wired `CodebaseIndex.queryMap` into `rook_map`.

@@ -13,6 +13,7 @@ Rook is a TypeScript coding agent and harness with its own native runtime, inter
 ## What makes Rook different
 
 - **Native runtime, zero bloat.** Owns its agent loop, session storage, 85%-threshold context compaction, bounded concurrent read-only tools, and structured task receipts (`src/runtime/`), keeping LLM transport isolated behind `pi-ai-adapter.ts`.
+- **Incremental codebase index & self-healing memory.** Maintains an `(mtime, size)` SQLite symbol/import index and `git log` co-change graph (`src/memory/`), injects a compact static `<workspace_orientation>` brief at startup, surfaces callers, tests, co-changed files, and host annotations just-in-time on file reads, auto-captures `fail -> fix -> pass` gotchas via `plyth-core` error fingerprinting, and retires stale hints automatically.
 - **Plan first, build deliberately.** Starts in Plan mode (`Shift+Tab` or `/build` switches to Build), blocking file edits, shell commands, and MCP calls until you are ready to change code.
 - **Permission rules you can audit.** Ordered `allow` / `ask` / `deny` policies in `.rook/permissions.json` with out-of-repo saved grants (`/permissions`, `/permissions revoke ID`) — repository instructions (`AGENTS.md`, `CLAUDE.md`) never override policy.
 - **Deterministic circuit breaker (`plyth-core`).** Watches edits and verification runs automatically (`createCircuitBreakerExtension`), tripping on same-region edit churn, `A -> B -> A` oscillation, repeated error ping-pong, and post-failure escape hatches before a loop burns your context.
@@ -51,7 +52,7 @@ Run `/login` inside Rook to authenticate with supported providers (stored in `~/
 | `/undo` / `/undo confirm`          | Preview or restore the latest supported file edit in the session             |
 | `/permissions`, `/instructions`    | Inspect active permission grants or discovered `AGENTS.md`/`CLAUDE.md` files |
 | `/new`, `/compact`, `/fork`        | Start fresh, compact context with notes, or branch the session               |
-| `/memory ...`, `/skills`           | Inspect/confirm verified repo memories or manage instruction-only skills     |
+| `/memory ...`, `/skills`           | Inspect, verify, or promote repo memories (`AGENTS.md`) and skills           |
 | `/steer`, `/cancel` (`Ctrl+C`)     | Redirect an active turn or stop work cleanly                                 |
 
 For isolated work outside your active tree, manage detached clones with:
@@ -95,7 +96,7 @@ Core test and benchmark scripts in `package.json`:
 - `npm run test:pty` / `npm run test:integration` — terminal TUI and SDK integration checks
 - `npm run benchmark:memory` / `npm run benchmark:fts` — memory and SQLite FTS retrieval benchmarks
 
-Further architecture and reliability notes live in [`docs/HARNESS_RELIABILITY.md`](docs/HARNESS_RELIABILITY.md), [`docs/HARNESS_PRINCIPLES.md`](docs/HARNESS_PRINCIPLES.md), and [`status.md`](status.md). Third-party attributions are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Further architecture, benchmark results, and reliability notes live in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), [`docs/HARNESS_RELIABILITY.md`](docs/HARNESS_RELIABILITY.md), [`docs/HARNESS_PRINCIPLES.md`](docs/HARNESS_PRINCIPLES.md), and [`status.md`](status.md). Third-party attributions are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## License
 
