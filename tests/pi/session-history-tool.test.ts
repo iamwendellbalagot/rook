@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import type { SessionManager } from "@earendil-works/pi-coding-agent";
+import type { SessionBranchReader as SessionManager } from "../../src/runtime/types.js";
 import { createSessionHistoryTool } from "../../src/pi/session-history-tool.js";
 
 it("searches only active-branch user, assistant, and compaction text", async () => {

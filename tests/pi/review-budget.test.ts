@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type {
   ExtensionAPI,
   ExtensionFactory,
-} from "@earendil-works/pi-coding-agent";
+} from "../../src/runtime/types.js";
 import { ReviewBudget } from "../../src/pi/review-budget.js";
 
 describe("review-only inspection budget", () => {

@@ -14,7 +14,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
+import { loadSkillsFromDir } from "../runtime/skills-loader.js";
 
 const execFile = promisify(execFileCallback);
 

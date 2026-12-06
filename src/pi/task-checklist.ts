@@ -1,4 +1,4 @@
-import { defineTool } from "@earendil-works/pi-coding-agent";
+import { defineTool } from "../runtime/types.js";
 import { Type } from "typebox";
 
 export const TASK_CHECKLIST_TOOL_NAME = "rook_todo";

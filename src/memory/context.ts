@@ -1,4 +1,4 @@
-import type { InlineExtension } from "@earendil-works/pi-coding-agent";
+import type { InlineExtension } from "../runtime/types.js";
 import type { RookStore, SearchResult } from "../db/store.js";
 import type { GitSnapshot } from "../repo/workspace.js";
 

@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { access, lstat, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { defineTool, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { defineTool } from "../runtime/types.js";
+import { getAgentDir } from "../runtime/paths.js";
 import { Type } from "typebox";
 
 const EXCLUDED = new Set([

@@ -14,11 +14,11 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "../src/runtime/types.js";
 import {
   isBashToolResult,
   type ToolResultEvent,
-} from "@earendil-works/pi-coding-agent";
+} from "../src/runtime/types.js";
 import { createPiAgentGateway } from "../src/pi/pi-agent-gateway.js";
 import { PilotRunGuard } from "../src/eval/pilot-run-guard.js";
 import { evidenceLabelsFromOutput } from "../src/pi/plyth-observe.js";

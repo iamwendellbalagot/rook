@@ -44,7 +44,7 @@ async function run(
 ) {
   return createCodeIntelligenceTool(root, () => external).execute(
     "code",
-    input,
+    input as never,
     undefined,
     undefined,
     {} as never,

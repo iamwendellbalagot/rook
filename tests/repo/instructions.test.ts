@@ -5,7 +5,7 @@ import type {
   BeforeAgentStartEvent,
   BeforeAgentStartEventResult,
   ExtensionAPI,
-} from "@earendil-works/pi-coding-agent";
+} from "../../src/runtime/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createRepositoryInstructionsExtension,

@@ -6,7 +6,7 @@ import {
   type ExtensionAPI,
   type InlineExtension,
   type ToolResultEvent,
-} from "@earendil-works/pi-coding-agent";
+} from "../runtime/types.js";
 import {
   captureChangeReview,
   captureReviewBoundary,
@@ -88,7 +88,7 @@ export function createPlythIntegratedExtension(
         clear();
         sequence++;
         taskId = `${ctx.sessionManager.getSessionId()}:${sequence}`;
-        taskText = event.prompt.slice(0, 6_000);
+        taskText = (event.prompt ?? "").slice(0, 6_000);
         try {
           boundary = captureReviewBoundary(cwd);
           const initial = captureChangeReview(cwd, taskText, boundary);

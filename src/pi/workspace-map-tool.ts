@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { defineTool } from "@earendil-works/pi-coding-agent";
+import { defineTool } from "../runtime/types.js";
 import { Type } from "typebox";
 
 const MAX_FILES = 4000;

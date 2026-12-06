@@ -3,7 +3,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type {
   ExtensionAPI,
   InlineExtension,
-} from "@earendil-works/pi-coding-agent";
+} from "../runtime/types.js";
 
 const MAX_FILES = 4;
 const MAX_FILE_BYTES = 8_192;

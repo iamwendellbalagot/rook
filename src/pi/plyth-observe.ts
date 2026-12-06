@@ -3,7 +3,7 @@ import {
   isToolCallEventType,
   type ExtensionAPI,
   type InlineExtension,
-} from "@earendil-works/pi-coding-agent";
+} from "../runtime/types.js";
 import { randomBytes } from "node:crypto";
 import type { PlythRuntime, TraceRecord } from "./plyth-contracts.js";
 

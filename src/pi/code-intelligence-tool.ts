@@ -7,7 +7,7 @@ import {
   statSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { defineTool } from "@earendil-works/pi-coding-agent";
+import { defineTool } from "../runtime/types.js";
 import { Type } from "typebox";
 import ts from "typescript-legacy";
 import { inspectExternalCode } from "./external-code-intelligence.js";

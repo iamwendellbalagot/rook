@@ -1,11 +1,11 @@
-# Pi SDK Compatibility and Parity
+# Rook Native Runtime and Pi Dependency Boundary
 
 ## Verified baseline
 
-- `@earendil-works/pi-coding-agent`: **1.5.2** (exactly pinned)
-- `@earendil-works/pi-tui`: **1.5.2** (exactly pinned; not integrated before M1)
+- **Native Rook runtime (`src/runtime/`)**: Replaces `@earendil-works/pi-coding-agent` and `@earendil-works/pi-codemode` with Rook-owned `AgentLoop`, `RookSessionStore`, `ExtensionRunner`, `PromptBuilder`, `RookMcpManager`, `RookAgentGateway`, native fs/bash tools, and native `SKILL.md` loader.
+- **Future `pi-ai` replacement seam**: All core runtime modules use Rook-owned types (`src/runtime/llm-types.ts`); `@earendil-works/pi-ai` (**1.5.2**) is strictly isolated inside `src/runtime/pi-ai-adapter.ts`.
+- **Retained Pi packages**: `@earendil-works/pi-ai` (**1.5.2**), `@earendil-works/pi-mcp` (**1.5.2**), and `@earendil-works/pi-tui` (**1.5.2**).
 - Required Node.js: **22.19 or newer**
-- SDK checked against the public SDK guide and `01-minimal.ts` example on 2026-11-16.
 
 ## M0 smoke coverage
 

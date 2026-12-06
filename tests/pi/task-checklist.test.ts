@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { RookSessionStore as SessionManager } from "../../src/runtime/session-store.js";
 import {
   createTaskChecklistTool,
   normalizeTaskChecklist,

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "../../src/runtime/types.js";
 import {
   createCompletionGuardExtension,
   type CompletionGuardOptions,

@@ -1,6 +1,13 @@
 # Work Handoff Status
 
-## Current handoff — Rook CLI interrogation toggle options (`--no-interrogate`, `/interrogate off`) (2026-12-06)
+## Current handoff — Replaced `@earendil-works/pi-coding-agent` with native Rook runtime (2026-12-06)
+
+- **Native runtime (`src/runtime/`):** Implemented Rook-owned `llm-types.ts`, `types.ts`, `paths.ts`, `skills-loader.ts`, `extension-runner.ts`, `tools/fs-tools.ts`, `tools/bash-tool.ts`, `pi-ai-adapter.ts` (strictly isolating `@earendil-works/pi-ai` for future replacement), `session-store.ts` (backward-compatible Pi JSONL reader + Rook-aware compaction), `prompt-builder.ts` (cache-friendly stable prefix), `agent-loop.ts`, `mcp-manager.ts` (on `@earendil-works/pi-mcp` with lightweight native `tool_search`, dropping `pi-codemode`/`quickjs-wasi`), and `rook-agent-gateway.ts`.
+- **Migration & cleanup:** Migrated all Rook tools, policies, memory, instructions, PLYTH extensions, and tests off `@earendil-works/pi-coding-agent`; replaced `src/pi/pi-agent-gateway.ts` with a thin compatibility re-export; removed `src/pi/event-adapter.ts` and dropped `@earendil-works/pi-coding-agent` from `package.json` (24 packages removed; `@earendil-works/*` footprint reduced from ~42.1 MB to ~11.9 MB).
+- **Compatibility:** Preserved `AgentGateway`, stdio JSON-RPC protocol, and `~/.pi/agent/{models,auth,mcp}.json` + `.pi/mcp.json` paths so Laplace requires zero breaking changes.
+- **Validation:** `npm run typecheck`, `npm run build`, `npm run smoke`, `npm run test:harness` (15/15 files passed), `vitest run tests/pi/workspace-models.test.ts tests/pi/bash-tool.test.ts`, plus Laplace `cargo test rook_` (13/13 passed) and `vitest run src/features/rook/` (15/15 passed).
+
+## Previous handoff — Rook CLI interrogation toggle options (`--no-interrogate`, `/interrogate off`) (2026-12-06)
 
 - **CLI flags (`src/index.ts`, `tests/app/cli-args.test.ts`):** Added `--no-interrogate` and `--no-auto-fix` flags to disable post-Build auto-interrogation and/or `1×` auto-fix for a CLI or headless `rook` invocation (without altering project `.rook/policy.json`).
 - **Gateway & TUI runtime toggles (`src/pi/agent-gateway.ts`, `src/pi/pi-agent-gateway.ts`, `src/pi/mock-agent-gateway.ts`, `src/tui/rook-tui.ts`):** Added `getAutoInterrogate()` / `setAutoInterrogate(enabled, autoFix)` on `AgentGateway` and extended TUI `/interrogate` with `on`, `off`, `fix on`, `fix off`, and `status`.

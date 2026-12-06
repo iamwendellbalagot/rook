@@ -1,7 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type { ModelRegistryLike as ModelRuntime } from "../runtime/types.js";
 type ProviderConfiguration = Parameters<ModelRuntime["registerProvider"]>[1];
 
 export interface WorkspaceModel {

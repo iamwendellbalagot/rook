@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
-import { defineTool } from "@earendil-works/pi-coding-agent";
+import { defineTool } from "../runtime/types.js";
 import { Type } from "typebox";
 import { changedRepoFiles, isSafeRepoPath } from "./plan-inspection-tool.js";
 import type { ExecutionPolicyConfig } from "./execution-policy.js";

@@ -9,7 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "../../src/runtime/types.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createChangeImpactTool } from "../../src/pi/change-impact.js";
 import {
@@ -258,7 +258,7 @@ describe("Rook execution policy", () => {
       tests: ["tests/feature/core.test.ts"],
       broad: false,
     });
-    expect(analysis.details.commands[0]).toContain("npx vitest run");
+    expect(analysis.details?.commands[0]).toContain("npx vitest run");
     const broad = await createChangeImpactTool(root, {
       ...(await loadExecutionPolicyConfig(root)),
       runFullSuiteByDefault: true,

@@ -12,7 +12,7 @@ import {
 import { devNull } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ChangeReviewRequest } from "./plyth-contracts.js";
-import { defineTool } from "@earendil-works/pi-coding-agent";
+import { defineTool } from "../runtime/types.js";
 import { Type } from "typebox";
 
 const MAX_OUTPUT = 50 * 1024;

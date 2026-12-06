@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "../../src/runtime/types.js";
 import { plyth, hasPlyth } from "../optional-plyth.js";
 const { CommandHistoryBaseline, SessionCounter } = plyth;
 type SessionCounter = any;

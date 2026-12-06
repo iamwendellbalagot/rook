@@ -1,7 +1,7 @@
 import {
   defineTool,
-  type SessionManager,
-} from "@earendil-works/pi-coding-agent";
+  type SessionBranchReader as SessionManager,
+} from "../runtime/types.js";
 import { Type } from "typebox";
 
 const MAX_BRANCH_ENTRIES = 2_000;

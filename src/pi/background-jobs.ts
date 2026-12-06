@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { defineTool } from "@earendil-works/pi-coding-agent";
+import { defineTool } from "../runtime/types.js";
 import { Type } from "typebox";
 import {
   runHostCommand,

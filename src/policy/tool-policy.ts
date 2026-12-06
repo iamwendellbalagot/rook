@@ -12,7 +12,7 @@ import {
 import type {
   ExtensionAPI,
   InlineExtension,
-} from "@earendil-works/pi-coding-agent";
+} from "../runtime/types.js";
 import type {
   PermissionDecision,
   PermissionMode,

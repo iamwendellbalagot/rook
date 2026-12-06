@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type {
   ExtensionAPI,
   InlineExtension,
-} from "@earendil-works/pi-coding-agent";
+} from "../runtime/types.js";
 import type { PermissionMode } from "./agent-gateway.js";
 import type { RookPlaybook } from "./playbooks.js";
 import type { ProjectRecipeHint } from "../repo/project-recipes.js";

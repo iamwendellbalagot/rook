@@ -1,7 +1,7 @@
 import type {
   ExtensionAPI,
   InlineExtension,
-} from "@earendil-works/pi-coding-agent";
+} from "../runtime/types.js";
 import type { ProjectRecipeHint } from "../repo/project-recipes.js";
 import type { PermissionMode } from "./agent-gateway.js";
 import {

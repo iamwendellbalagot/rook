@@ -5,7 +5,7 @@ import {
   defineTool,
   type ExtensionAPI,
   type InlineExtension,
-} from "@earendil-works/pi-coding-agent";
+} from "../runtime/types.js";
 import { Type } from "typebox";
 import { rookHome } from "../policy/permissions.js";
 import type { TaskChecklistItem } from "./task-checklist.js";
@@ -311,7 +311,7 @@ export function createTaskStateExtension(
     factory(pi: ExtensionAPI) {
       pi.on("before_agent_start", async (event) => {
         if (event.messageType === "user")
-          await state.recordUserPrompt(event.prompt);
+          await state.recordUserPrompt(event.prompt ?? "");
       });
       pi.on("tool_execution_start", async (event) => {
         if (event.toolName !== "rook_task")

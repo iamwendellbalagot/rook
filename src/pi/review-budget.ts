@@ -1,4 +1,4 @@
-import type { InlineExtension } from "@earendil-works/pi-coding-agent";
+import type { InlineExtension } from "../runtime/types.js";
 
 export interface ReviewContextBudget {
   limit: number;
