@@ -13,12 +13,15 @@ import {
 import { runHostCommand } from "../../policy/process-supervisor.js";
 
 const MAX_INLINE_OUTPUT_BYTES = 50 * 1024;
-const MAX_INLINE_OUTPUT_LINES = 2000;
+const MAX_HEAD_LINES = 200;
+const MAX_TAIL_LINES = 800;
+const HEAD_BYTE_BUDGET = Math.floor(MAX_INLINE_OUTPUT_BYTES * 0.25);
+const TAIL_BYTE_BUDGET = MAX_INLINE_OUTPUT_BYTES - HEAD_BYTE_BUDGET;
 
 /**
  * Native Rook bash tool built directly on `runHostCommand` (process-supervisor).
- * Replaces Pi's `createBashToolDefinition` while preserving timeout enforcement,
- * live streaming updates, tail truncation, and full-output artifact spillover.
+ * Uses head + tail truncation so both early compiler/test errors and trailing
+ * summaries remain visible, while spilling full output to a log artifact.
  */
 export function createNativeBashTool(
   cwd: string,
@@ -89,7 +92,9 @@ export function createNativeBashTool(
           chunks.push(chunk);
           totalBytes += chunk.length;
           if (onUpdate) {
-            const preview = truncateTail(Buffer.concat(chunks).toString("utf8"));
+            const preview = truncateHeadAndTail(
+              Buffer.concat(chunks).toString("utf8"),
+            );
             onUpdate({
               content: [{ type: "text", text: preview.text }],
             });
@@ -104,7 +109,7 @@ export function createNativeBashTool(
         fullOutput += `\n[Output limited; command was not killed. Log (up to 2 MiB): ${result.artifact}]\n`;
       }
 
-      const truncated = truncateTail(fullOutput);
+      const truncated = truncateHeadAndTail(fullOutput);
       let fullOutputPath: string | undefined = result.artifact;
       if (truncated.truncated && !fullOutputPath) {
         const candidate = join(tmpdir(), `rook-bash-${randomUUID()}.log`);
@@ -133,7 +138,7 @@ export function createNativeBashTool(
 
       let outputText = truncated.text || "(no output)";
       if (truncated.truncated && fullOutputPath) {
-        outputText += `\n\n[Showing tail (${truncated.shownLines} of ${truncated.totalLines} lines, ${totalBytes} bytes total). Full output: ${fullOutputPath}]`;
+        outputText += `\n\n[Showing head+tail (${truncated.shownLines} of ${truncated.totalLines} lines, ${totalBytes} bytes total). Full output: ${fullOutputPath}]`;
       }
 
       const truncationDetails = truncated.truncated
@@ -174,7 +179,7 @@ export function createNativeBashTool(
   });
 }
 
-function truncateTail(text: string): {
+export function truncateHeadAndTail(text: string): {
   text: string;
   truncated: boolean;
   shownLines: number;
@@ -182,35 +187,89 @@ function truncateTail(text: string): {
 } {
   const lines = text.split("\n");
   const totalLines = lines.length;
-  let truncated = false;
 
-  let slice = lines;
-  if (slice.length > MAX_INLINE_OUTPUT_LINES) {
-    slice = slice.slice(-MAX_INLINE_OUTPUT_LINES);
-    truncated = true;
+  if (
+    totalLines <= MAX_HEAD_LINES + MAX_TAIL_LINES &&
+    Buffer.byteLength(text, "utf8") <= MAX_INLINE_OUTPUT_BYTES
+  ) {
+    return {
+      text,
+      truncated: false,
+      shownLines: totalLines,
+      totalLines,
+    };
   }
 
-  let joined = slice.join("\n");
-  if (Buffer.byteLength(joined, "utf8") > MAX_INLINE_OUTPUT_BYTES) {
-    truncated = true;
-    const kept: string[] = [];
-    let bytes = 0;
-    for (let i = slice.length - 1; i >= 0; i--) {
-      const line = slice[i]!;
-      const lineBytes = Buffer.byteLength(line, "utf8") + 1;
-      if (bytes + lineBytes > MAX_INLINE_OUTPUT_BYTES && kept.length > 0) break;
-      kept.push(line);
-      bytes += lineBytes;
+  // Handle single-line or few-line giant payloads cleanly within MAX_INLINE_OUTPUT_BYTES.
+  if (totalLines <= 3) {
+    const headStr = Buffer.from(text, "utf8")
+      .subarray(0, HEAD_BYTE_BUDGET)
+      .toString("utf8");
+    const tailStr = Buffer.from(text, "utf8")
+      .subarray(-TAIL_BYTE_BUDGET)
+      .toString("utf8");
+    return {
+      text: `${headStr}\n... [output truncated to head+tail] ...\n${tailStr}`,
+      truncated: true,
+      shownLines: totalLines,
+      totalLines,
+    };
+  }
+
+  const headTarget = Math.min(MAX_HEAD_LINES, lines.length);
+  const head: string[] = [];
+  let headBytes = 0;
+  for (let i = 0; i < headTarget; i++) {
+    const line = capBashLine(lines[i]!, HEAD_BYTE_BUDGET);
+    const lineBytes = Buffer.byteLength(line, "utf8") + 1;
+    if (headBytes + lineBytes > HEAD_BYTE_BUDGET && head.length > 0) break;
+    head.push(line);
+    headBytes += lineBytes;
+  }
+
+  const tailMinIndex = head.length;
+  const tailStartCandidate = Math.max(tailMinIndex, lines.length - MAX_TAIL_LINES);
+  const tail: string[] = [];
+  let tailBytes = 0;
+  for (let i = lines.length - 1; i >= tailStartCandidate; i--) {
+    const line = capBashLine(lines[i]!, TAIL_BYTE_BUDGET);
+    const lineBytes = Buffer.byteLength(line, "utf8") + 1;
+    if (tailBytes + lineBytes > TAIL_BYTE_BUDGET && tail.length > 0) break;
+    tail.push(line);
+    tailBytes += lineBytes;
+  }
+  tail.reverse();
+
+  const omittedLines = Math.max(0, totalLines - head.length - tail.length);
+  if (omittedLines === 0) {
+    const combined = [...head, ...tail].join("\n");
+    if (Buffer.byteLength(combined, "utf8") <= MAX_INLINE_OUTPUT_BYTES) {
+      return {
+        text: combined,
+        truncated: false,
+        shownLines: head.length + tail.length,
+        totalLines,
+      };
     }
-    kept.reverse();
-    joined = kept.join("\n");
-    slice = kept;
+    const trimmedTail = tail.slice(Math.max(1, Math.floor(tail.length / 2)));
+    return {
+      text: `${head.slice(0, Math.max(1, Math.floor(head.length / 2))).join("\n")}\n... [output truncated] ...\n${trimmedTail.join("\n")}`,
+      truncated: true,
+      shownLines: head.length + trimmedTail.length,
+      totalLines,
+    };
   }
 
+  const marker = `... [${omittedLines} lines omitted] ...`;
   return {
-    text: joined,
-    truncated,
-    shownLines: slice.length,
+    text: `${head.join("\n")}\n${marker}\n${tail.join("\n")}`,
+    truncated: true,
+    shownLines: head.length + tail.length,
     totalLines,
   };
+}
+
+function capBashLine(line: string, maxBytes: number): string {
+  if (Buffer.byteLength(line, "utf8") <= maxBytes) return line;
+  return `${Buffer.from(line, "utf8").subarray(0, maxBytes - 64).toString("utf8")}… [line truncated]`;
 }

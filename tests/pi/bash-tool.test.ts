@@ -172,6 +172,34 @@ describe("Rook's Pi bash tool", () => {
     }
   });
 
+  it("preserves both head and tail lines when truncating multi-line output", async () => {
+    const tool = createRookBashTool(process.cwd(), { sandbox: false });
+    const result = await tool.execute(
+      "head-tail",
+      {
+        command: nodeCommand(
+          "for (let i = 1; i <= 1500; i++) console.log('line-' + i);",
+        ),
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    const details = result.details as
+      | { truncation?: { truncated?: boolean }; fullOutputPath?: string }
+      | undefined;
+    try {
+      expect(details?.truncation?.truncated).toBe(true);
+      const text = (result.content[0] as { text: string }).text;
+      expect(text).toContain("line-1\n");
+      expect(text).toContain("lines omitted");
+      expect(text).toContain("line-1500");
+    } finally {
+      if (details?.fullOutputPath)
+        await rm(details.fullOutputPath, { force: true });
+    }
+  });
+
   it("runs in the native sandbox or fails closed when unavailable", async () => {
     const tool = createRookBashTool(process.cwd());
     const runtime = await detectSandboxRuntime();

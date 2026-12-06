@@ -42,6 +42,7 @@ import { AgentLoop } from "./agent-loop.js";
 import { buildBaseSystemPrompt } from "./prompt-builder.js";
 import { RookMcpManager } from "./mcp-manager.js";
 import { createBuiltinFsTools } from "./tools/fs-tools.js";
+import { FileReadTracker } from "./tools/file-state.js";
 import { createNativeBashTool } from "./tools/bash-tool.js";
 import { loadSkillsFromDir, type LoadedSkill } from "./skills-loader.js";
 import { getRookSkillDirectories } from "../skills/manager.js";
@@ -312,7 +313,8 @@ export async function createRookAgentGateway(
   const playbooks = await loadPlaybooks(cwd);
 
   // Built-in + Rook tools
-  const fsTools = createBuiltinFsTools(cwd);
+  const fileTracker = new FileReadTracker();
+  const fsTools = createBuiltinFsTools(cwd, { fileTracker });
   const bashTool = createNativeBashTool(cwd, {
     predictions: plythMode !== "off" || plythIntegratedMode !== "off",
   });
@@ -622,11 +624,15 @@ export async function createRookAgentGateway(
       } else if (event.type === "usage") {
         const input = event.inputTokens ?? 0;
         const output = event.outputTokens ?? 0;
+        const cacheRead = event.cacheReadTokens ?? 0;
+        const cacheWrite = event.cacheWriteTokens ?? 0;
         lastInputTokens = input;
         lastUsage = {
           ...lastUsage,
           inputTokens: lastUsage.inputTokens + input,
           outputTokens: lastUsage.outputTokens + output,
+          cacheReadTokens: lastUsage.cacheReadTokens + cacheRead,
+          cacheWriteTokens: lastUsage.cacheWriteTokens + cacheWrite,
         };
         if (activeModel) {
           const percent =
@@ -1027,6 +1033,7 @@ export async function createRookAgentGateway(
       session = options.ephemeralSession
         ? RookSessionStore.inMemory(cwd)
         : RookSessionStore.create(cwd, options.sessionDir);
+      fileTracker.clear();
       checklist = [];
       await taskState.bind(cwd, session.getSessionId(), [], (snap) => {
         session.appendCustomEntry(TASK_STATE_SESSION_ENTRY, snap);
@@ -1038,6 +1045,7 @@ export async function createRookAgentGateway(
     async resumeSession(path: string): Promise<void> {
       await extensions.emitSessionLifecycle("session_before_switch", makeExtCtx());
       session = RookSessionStore.open(path, cwd);
+      fileTracker.clear();
       await restoreFromSession();
       await extensions.emitSessionLifecycle("session_start", makeExtCtx());
     },

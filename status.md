@@ -1,6 +1,17 @@
 # Work Handoff Status
 
-## Current handoff — Replaced `@earendil-works/pi-coding-agent` with native Rook runtime (2026-12-06)
+## Current handoff — Native Tools v2 & telemetry upgrades (2026-12-06)
+
+- **File tools (`src/runtime/tools/fs-tools.ts`, `src/runtime/tools/file-state.ts`, `src/runtime/tools/syntax-check.ts`):**
+  - `read`: 1-based line numbers (`N: `), 2,000-char per-line truncation, and session `(mtimeMs, sha256)` snapshot recording.
+  - `edit`: atomic multi-hunk `edits: [{ oldText, newText }]` support, cascading unique whitespace/indentation-normalized fallback, line-numbered duplicate-match and nearest-match hints, stale-file guard on externally modified files, instant post-edit syntax warnings (`.json` + `.ts`/`.tsx`/`.js`/`.jsx`), and `firstChangedLine` metadata.
+  - `write`: stale-file guard on overwrites, snapshot update, and instant syntax warnings.
+  - `find`: `.gitignore`-aware via `git ls-files --cached --others --exclude-standard` inside Git repos (with `readdir` fallback).
+- **Bash tool (`src/runtime/tools/bash-tool.ts`):** Head + tail truncation (`200` head lines + `800` tail lines, 25%/75% byte budgets, single-line overflow slicing) with `fullOutputPath` artifact spillover.
+- **Event & telemetry (`src/pi/agent-gateway.ts`, `src/runtime/agent-loop.ts`, `src/runtime/rook-agent-gateway.ts`):** Forwarded `firstChangedLine`, `fullOutputPath`, `cacheReadTokens`, and `cacheWriteTokens`; cleared `FileReadTracker` on `newSession`/`resumeSession`.
+- **Validation:** `npm run typecheck`, `npm run build`, `npm run test:harness` (15 files, 92 passed), `vitest run tests/runtime/fs-tools.test.ts tests/pi/bash-tool.test.ts` (17 passed, 1 platform-skipped).
+
+## Previous handoff — Replaced `@earendil-works/pi-coding-agent` with native Rook runtime (2026-12-06)
 
 - **Native runtime (`src/runtime/`):** Implemented Rook-owned `llm-types.ts`, `types.ts`, `paths.ts`, `skills-loader.ts`, `extension-runner.ts`, `tools/fs-tools.ts`, `tools/bash-tool.ts`, `pi-ai-adapter.ts` (strictly isolating `@earendil-works/pi-ai` for future replacement), `session-store.ts` (backward-compatible Pi JSONL reader + Rook-aware compaction), `prompt-builder.ts` (cache-friendly stable prefix), `agent-loop.ts`, `mcp-manager.ts` (on `@earendil-works/pi-mcp` with lightweight native `tool_search`, dropping `pi-codemode`/`quickjs-wasi`), and `rook-agent-gateway.ts`.
 - **Migration & cleanup:** Migrated all Rook tools, policies, memory, instructions, PLYTH extensions, and tests off `@earendil-works/pi-coding-agent`; replaced `src/pi/pi-agent-gateway.ts` with a thin compatibility re-export; removed `src/pi/event-adapter.ts` and dropped `@earendil-works/pi-coding-agent` from `package.json` (24 packages removed; `@earendil-works/*` footprint reduced from ~42.1 MB to ~11.9 MB).

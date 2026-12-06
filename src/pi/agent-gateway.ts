@@ -27,6 +27,8 @@ export type AgentEvent =
       diff?: string;
       addedLines?: number;
       removedLines?: number;
+      firstChangedLine?: number;
+      fullOutputPath?: string;
       durationMs?: number;
       truncated?: boolean;
     }
@@ -34,6 +36,8 @@ export type AgentEvent =
       type: "usage";
       inputTokens?: number;
       outputTokens?: number;
+      cacheReadTokens?: number;
+      cacheWriteTokens?: number;
       stopReason?: string;
     }
   | { type: "context_usage"; usage: SessionContextUsage | undefined }

@@ -548,6 +548,12 @@ export class AgentLoop {
           (message.usage.cacheRead ?? 0) +
           (message.usage.cacheWrite ?? 0),
         outputTokens: message.usage.output,
+        ...(message.usage.cacheRead !== undefined
+          ? { cacheReadTokens: message.usage.cacheRead }
+          : {}),
+        ...(message.usage.cacheWrite !== undefined
+          ? { cacheWriteTokens: message.usage.cacheWrite }
+          : {}),
         stopReason: message.stopReason,
       });
     }
@@ -640,6 +646,14 @@ function finishDetail(
     result.details && typeof result.details === "object"
       ? (result.details as Record<string, unknown>)
       : undefined;
+  const firstChangedLine =
+    typeof details?.firstChangedLine === "number"
+      ? details.firstChangedLine
+      : undefined;
+  const fullOutputPath =
+    typeof details?.fullOutputPath === "string"
+      ? details.fullOutputPath
+      : undefined;
   const rawDiff = typeof details?.diff === "string" ? details.diff : undefined;
   if (rawDiff) {
     const { text, truncated } = bounded(rawDiff);
@@ -648,14 +662,23 @@ function finishDetail(
       diff: text,
       addedLines: counts.addedLines,
       removedLines: counts.removedLines,
+      ...(firstChangedLine !== undefined ? { firstChangedLine } : {}),
       ...(truncated ? { truncated: true } : {}),
     };
   }
   if (!OUTPUT_VISIBLE_TOOLS.has(name) && !isError) return {};
   const rawOutput = resultText(result);
-  if (!rawOutput) return {};
+  if (!rawOutput) {
+    return {
+      ...(fullOutputPath ? { fullOutputPath } : {}),
+    };
+  }
   const { text, truncated } = bounded(rawOutput);
-  return { output: text, ...(truncated ? { truncated: true } : {}) };
+  return {
+    output: text,
+    ...(fullOutputPath ? { fullOutputPath } : {}),
+    ...(truncated ? { truncated: true } : {}),
+  };
 }
 
 function extractErrorText(content: readonly ToolResultContentPart[]): string {

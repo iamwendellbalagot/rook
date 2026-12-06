@@ -1,3 +1,4 @@
+import { execFile as execFileCallback } from "node:child_process";
 import {
   mkdir,
   readdir,
@@ -7,11 +8,17 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { promisify } from "node:util";
 import { Type } from "typebox";
 import { defineTool, type RookToolDefinition } from "../types.js";
+import { FileReadTracker } from "./file-state.js";
+import { checkFileSyntax } from "./syntax-check.js";
+
+const execFile = promisify(execFileCallback);
 
 const DEFAULT_READ_LINES = 2000;
 const MAX_READ_BYTES = 50 * 1024;
+const MAX_READ_LINE_CHARS = 2000;
 const MAX_FIND_RESULTS = 200;
 const MAX_LS_ENTRIES = 500;
 const MAX_FIND_DEPTH = 12;
@@ -34,6 +41,10 @@ const SKIPPED_DIRS = new Set([
   ".venv",
   "__pycache__",
 ]);
+
+export interface BuiltinFsToolsOptions {
+  fileTracker?: FileReadTracker;
+}
 
 function resolveToolPath(cwd: string, rawPath?: string): string {
   if (!rawPath || rawPath === ".") return resolve(cwd);
@@ -143,12 +154,209 @@ function createUnifiedDiff(
   };
 }
 
-export function createReadTool(cwd: string): RookToolDefinition {
+function lineNumberAt(text: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index; i++) {
+    if (text.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
+function findExactMatchOffsets(haystack: string, needle: string): number[] {
+  const offsets: number[] = [];
+  let from = 0;
+  while (from <= haystack.length) {
+    const idx = haystack.indexOf(needle, from);
+    if (idx === -1) break;
+    offsets.push(idx);
+    from = idx + Math.max(1, needle.length);
+  }
+  return offsets;
+}
+
+function findLineSpanMatches(
+  fileLines: readonly string[],
+  needleLines: readonly string[],
+  normalizer: (line: string) => string,
+): number[] {
+  if (needleLines.length === 0 || needleLines.length > fileLines.length) {
+    return [];
+  }
+  const normalizedNeedle = needleLines.map(normalizer);
+  const hasNonEmpty = normalizedNeedle.some((l) => l.length > 0);
+  if (!hasNonEmpty) return [];
+
+  const matches: number[] = [];
+  const limit = fileLines.length - needleLines.length;
+  for (let start = 0; start <= limit; start++) {
+    let ok = true;
+    for (let j = 0; j < needleLines.length; j++) {
+      if (normalizer(fileLines[start + j]!) !== normalizedNeedle[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) matches.push(start);
+  }
+  return matches;
+}
+
+function leadingWhitespace(line: string): string {
+  const match = line.match(/^[ \t]*/);
+  return match ? match[0] : "";
+}
+
+function reindentReplacement(
+  replacement: string,
+  oldSpanLines: readonly string[],
+  needleLines: readonly string[],
+): string {
+  const oldFirstNonEmpty = needleLines.find((l) => l.trim().length > 0);
+  const targetFirstNonEmpty = oldSpanLines.find((l) => l.trim().length > 0);
+  if (!oldFirstNonEmpty || !targetFirstNonEmpty) return replacement;
+
+  const oldIndent = leadingWhitespace(oldFirstNonEmpty);
+  const targetIndent = leadingWhitespace(targetFirstNonEmpty);
+  if (oldIndent === targetIndent) return replacement;
+
+  return replacement
+    .split("\n")
+    .map((line) => {
+      if (!line.trim()) return "";
+      if (oldIndent && line.startsWith(oldIndent)) {
+        return targetIndent + line.slice(oldIndent.length);
+      }
+      if (!oldIndent) {
+        return targetIndent + line;
+      }
+      return line;
+    })
+    .join("\n");
+}
+
+function nearestMatchHint(fileContent: string, needle: string): string {
+  const fileLines = fileContent.split("\n");
+  const needleTokens = new Set(
+    needle
+      .toLowerCase()
+      .split(/[^a-z0-9_]+/)
+      .filter((t) => t.length >= 2),
+  );
+  if (needleTokens.size === 0 || fileLines.length === 0) return "";
+
+  let bestLine = -1;
+  let bestScore = 0;
+  for (let i = 0; i < fileLines.length; i++) {
+    const lineTokens = fileLines[i]!.toLowerCase().split(/[^a-z0-9_]+/);
+    let score = 0;
+    for (const tok of lineTokens) {
+      if (needleTokens.has(tok)) score++;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestLine = i;
+    }
+  }
+  if (bestLine === -1 || bestScore === 0) return "";
+
+  const start = Math.max(0, bestLine - 2);
+  const end = Math.min(fileLines.length, bestLine + 4);
+  const snippet = fileLines
+    .slice(start, end)
+    .map((line, idx) => `${start + idx + 1}: ${line.slice(0, 200)}`)
+    .join("\n");
+  return ` Nearest match around line ${bestLine + 1}:\n${snippet}`;
+}
+
+function applyHunk(
+  content: string,
+  oldText: string,
+  newText: string,
+  displayPath: string,
+): string {
+  if (!oldText) {
+    throw new Error(`Invalid edit for ${displayPath}: oldText must not be empty.`);
+  }
+  if (oldText === newText) {
+    throw new Error(
+      `No changes made to ${displayPath}: newText is identical to oldText.`,
+    );
+  }
+
+  // 1. Exact match
+  const exactOffsets = findExactMatchOffsets(content, oldText);
+  if (exactOffsets.length === 1) {
+    const idx = exactOffsets[0]!;
+    return (
+      content.slice(0, idx) + newText + content.slice(idx + oldText.length)
+    );
+  }
+  if (exactOffsets.length > 1) {
+    const lines = exactOffsets.map((offset) => lineNumberAt(content, offset));
+    throw new Error(
+      `Found ${exactOffsets.length} matches of oldText in ${displayPath} at lines ${lines.join(", ")}. Include more surrounding context to make the match unique.`,
+    );
+  }
+
+  // 2. Trailing-whitespace-normalized line match (unique only)
+  const fileLines = content.split("\n");
+  const needleLines = oldText.split("\n");
+  const rstripMatches = findLineSpanMatches(fileLines, needleLines, (l) =>
+    l.trimEnd(),
+  );
+  if (rstripMatches.length === 1) {
+    const start = rstripMatches[0]!;
+    const updatedLines = [
+      ...fileLines.slice(0, start),
+      ...newText.split("\n"),
+      ...fileLines.slice(start + needleLines.length),
+    ];
+    return updatedLines.join("\n");
+  }
+  if (rstripMatches.length > 1) {
+    const lines = rstripMatches.map((idx) => idx + 1);
+    throw new Error(
+      `Found ${rstripMatches.length} matches of oldText in ${displayPath} at lines ${lines.join(", ")}. Include more surrounding context to make the match unique.`,
+    );
+  }
+
+  // 3. Indentation-normalized line match (unique only)
+  const trimMatches = findLineSpanMatches(fileLines, needleLines, (l) =>
+    l.trim(),
+  );
+  if (trimMatches.length === 1) {
+    const start = trimMatches[0]!;
+    const targetSpan = fileLines.slice(start, start + needleLines.length);
+    const reindented = reindentReplacement(newText, targetSpan, needleLines);
+    const updatedLines = [
+      ...fileLines.slice(0, start),
+      ...reindented.split("\n"),
+      ...fileLines.slice(start + needleLines.length),
+    ];
+    return updatedLines.join("\n");
+  }
+  if (trimMatches.length > 1) {
+    const lines = trimMatches.map((idx) => idx + 1);
+    throw new Error(
+      `Found ${trimMatches.length} matches of oldText in ${displayPath} at lines ${lines.join(", ")}. Include more surrounding context to make the match unique.`,
+    );
+  }
+
+  const hint = nearestMatchHint(content, oldText);
+  throw new Error(
+    `Could not find oldText in ${displayPath}. Verify whitespace and context.${hint}`,
+  );
+}
+
+export function createReadTool(
+  cwd: string,
+  options: BuiltinFsToolsOptions = {},
+): RookToolDefinition {
   return defineTool({
     name: "read",
     label: "Read file",
     description:
-      "Read the contents of a file. Supports text files (with optional 1-based offset and limit) and common image formats.",
+      "Read the contents of a file with 1-based line numbers (`N: `). Supports text files (with optional 1-based offset and limit) and common image formats.",
     promptSnippet: "Read file contents by path with optional line range.",
     parameters: Type.Object({
       path: Type.String({ description: "Path to the file to read." }),
@@ -167,7 +375,7 @@ export function createReadTool(cwd: string): RookToolDefinition {
     }),
     execute: async (_id, params) => {
       const target = resolveToolPath(cwd, params.path);
-      const buf = await readFile(target);
+      const [buf, fileStat] = await Promise.all([readFile(target), stat(target)]);
       const ext = extname(target).toLowerCase();
       const mimeType = IMAGE_MIME[ext];
       if (mimeType) {
@@ -189,7 +397,10 @@ export function createReadTool(cwd: string): RookToolDefinition {
         };
       }
 
-      const allLines = buf.toString("utf8").split("\n");
+      const rawText = buf.toString("utf8");
+      options.fileTracker?.record(target, rawText, fileStat.mtimeMs);
+
+      const allLines = rawText.split("\n");
       const startLine = Math.max(1, params.offset ?? 1);
       const maxLines = params.limit ?? DEFAULT_READ_LINES;
       if (startLine > allLines.length) {
@@ -210,13 +421,18 @@ export function createReadTool(cwd: string): RookToolDefinition {
       const endLimit = Math.min(allLines.length, startIndex + maxLines);
 
       for (let i = startIndex; i < endLimit; i++) {
-        const line = allLines[i] ?? "";
-        const lineBytes = Buffer.byteLength(line, "utf8") + 1;
+        const rawLine = allLines[i] ?? "";
+        const capped =
+          rawLine.length > MAX_READ_LINE_CHARS
+            ? `${rawLine.slice(0, MAX_READ_LINE_CHARS)}… [line truncated, ${rawLine.length} chars total]`
+            : rawLine;
+        const formatted = `${i + 1}: ${capped}`;
+        const lineBytes = Buffer.byteLength(formatted, "utf8") + 1;
         if (bytes + lineBytes > MAX_READ_BYTES && selected.length > 0) {
           truncated = true;
           break;
         }
-        selected.push(line);
+        selected.push(formatted);
         bytes += lineBytes;
       }
 
@@ -241,74 +457,104 @@ export function createReadTool(cwd: string): RookToolDefinition {
   });
 }
 
-export function createEditTool(cwd: string): RookToolDefinition {
+export function createEditTool(
+  cwd: string,
+  options: BuiltinFsToolsOptions = {},
+): RookToolDefinition {
   return defineTool({
     name: "edit",
     label: "Edit file",
     description:
-      "Replace an exact unique substring in a file. oldText must match the file content verbatim and appear exactly once.",
-    promptSnippet: "Make targeted surgical edits to an existing file.",
+      "Replace one or more exact substrings in a file atomically. Supply either (oldText, newText) for a single edit or edits=[{oldText, newText}, ...] for multi-hunk edits in one call.",
+    promptSnippet: "Make targeted single- or multi-hunk edits to an existing file.",
     parameters: Type.Object({
       path: Type.String({ description: "Path to the file to edit." }),
-      oldText: Type.String({
-        description: "Exact text to find and replace (must be unique).",
-      }),
-      newText: Type.String({
-        description: "Replacement text.",
-      }),
+      oldText: Type.Optional(
+        Type.String({
+          description: "Exact text to find and replace (for single-hunk edits).",
+        }),
+      ),
+      newText: Type.Optional(
+        Type.String({
+          description: "Replacement text (for single-hunk edits).",
+        }),
+      ),
+      edits: Type.Optional(
+        Type.Array(
+          Type.Object({
+            oldText: Type.String({ description: "Exact text to find and replace." }),
+            newText: Type.String({ description: "Replacement text." }),
+          }),
+          {
+            minItems: 1,
+            description: "Ordered list of atomic hunks to apply to this file.",
+          },
+        ),
+      ),
     }),
     execute: async (_id, params) => {
+      const hunks =
+        params.edits && params.edits.length > 0
+          ? params.edits
+          : params.oldText !== undefined && params.newText !== undefined
+            ? [{ oldText: params.oldText, newText: params.newText }]
+            : undefined;
+      if (!hunks || hunks.length === 0) {
+        throw new Error(
+          "Provide either (oldText, newText) or a non-empty edits array.",
+        );
+      }
+
       const target = resolveToolPath(cwd, params.path);
       const original = await readFile(target, "utf8");
-      const firstIndex = original.indexOf(params.oldText);
-      if (firstIndex === -1) {
-        throw new Error(
-          `Could not find the exact oldText in ${params.path}. Verify whitespace and context.`,
-        );
-      }
-      const secondIndex = original.indexOf(
-        params.oldText,
-        firstIndex + Math.max(1, params.oldText.length),
-      );
-      if (secondIndex !== -1) {
-        throw new Error(
-          `Found multiple occurrences of oldText in ${params.path}. Include more surrounding context to make the match unique.`,
-        );
+      options.fileTracker?.assertNotStale(target, original, params.path);
+
+      let working = original;
+      for (const hunk of hunks) {
+        working = applyHunk(working, hunk.oldText, hunk.newText, params.path);
       }
 
-      const updated =
-        original.slice(0, firstIndex) +
-        params.newText +
-        original.slice(firstIndex + params.oldText.length);
-      if (updated === original) {
-        throw new Error(`No changes made to ${params.path}: newText is identical to oldText.`);
+      if (working === original) {
+        throw new Error(`No changes made to ${params.path}.`);
       }
 
-      await writeFile(target, updated, "utf8");
+      await writeFile(target, working, "utf8");
+      const updatedStat = await stat(target);
+      options.fileTracker?.record(target, working, updatedStat.mtimeMs);
+
       const displayPath = relative(resolve(cwd), target) || params.path;
       const { diff, firstChangedLine } = createUnifiedDiff(
         displayPath,
         original,
-        updated,
+        working,
       );
+      const syntaxErrors = checkFileSyntax(target, working);
+      const syntaxNote = syntaxErrors.length
+        ? `\n\n[Syntax warning in ${params.path}:\n${syntaxErrors.map((e) => `- ${e}`).join("\n")}]`
+        : "";
 
       return {
         content: [
           {
             type: "text",
-            text: `Successfully replaced text in ${params.path}.`,
+            text: `Successfully applied ${hunks.length} ${hunks.length === 1 ? "edit" : "edits"} to ${params.path}.${syntaxNote}`,
           },
         ],
         details: {
           diff,
           firstChangedLine,
+          hunksApplied: hunks.length,
+          ...(syntaxErrors.length ? { syntaxWarnings: syntaxErrors } : {}),
         },
       };
     },
   });
 }
 
-export function createWriteTool(cwd: string): RookToolDefinition {
+export function createWriteTool(
+  cwd: string,
+  options: BuiltinFsToolsOptions = {},
+): RookToolDefinition {
   return defineTool({
     name: "write",
     label: "Write file",
@@ -327,8 +573,14 @@ export function createWriteTool(cwd: string): RookToolDefinition {
       } catch {
         previous = undefined;
       }
+      if (previous !== undefined) {
+        options.fileTracker?.assertNotStale(target, previous, params.path);
+      }
+
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, params.content, "utf8");
+      const updatedStat = await stat(target);
+      options.fileTracker?.record(target, params.content, updatedStat.mtimeMs);
 
       const displayPath = relative(resolve(cwd), target) || params.path;
       const diffInfo =
@@ -336,21 +588,50 @@ export function createWriteTool(cwd: string): RookToolDefinition {
           ? createUnifiedDiff(displayPath, previous, params.content)
           : undefined;
       const bytes = Buffer.byteLength(params.content, "utf8");
+      const syntaxErrors = checkFileSyntax(target, params.content);
+      const syntaxNote = syntaxErrors.length
+        ? `\n\n[Syntax warning in ${params.path}:\n${syntaxErrors.map((e) => `- ${e}`).join("\n")}]`
+        : "";
 
       return {
         content: [
           {
             type: "text",
-            text: `Successfully wrote ${bytes} bytes to ${params.path}.`,
+            text: `Successfully wrote ${bytes} bytes to ${params.path}.${syntaxNote}`,
           },
         ],
         details: {
           bytesWritten: bytes,
-          ...(diffInfo ? { diff: diffInfo.diff, firstChangedLine: diffInfo.firstChangedLine } : {}),
+          firstChangedLine: diffInfo?.firstChangedLine ?? 1,
+          ...(diffInfo ? { diff: diffInfo.diff } : {}),
+          ...(syntaxErrors.length ? { syntaxWarnings: syntaxErrors } : {}),
         },
       };
     },
   });
+}
+
+async function listGitFiles(
+  baseDir: string,
+  signal?: AbortSignal,
+): Promise<string[] | undefined> {
+  try {
+    const { stdout } = await execFile(
+      "git",
+      ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+      {
+        cwd: baseDir,
+        timeout: 5000,
+        maxBuffer: 4 * 1024 * 1024,
+        ...(signal ? { signal } : {}),
+      },
+    );
+    return stdout
+      .split("\0")
+      .filter((entry) => entry.length > 0 && !entry.startsWith(".") && !entry.includes("/."));
+  } catch {
+    return undefined;
+  }
 }
 
 export function createFindTool(cwd: string): RookToolDefinition {
@@ -358,7 +639,7 @@ export function createFindTool(cwd: string): RookToolDefinition {
     name: "find",
     label: "Find files",
     description:
-      "Search for files by glob pattern under the workspace or a subdirectory. Hidden files and common build/dependency directories are skipped.",
+      "Search for files by glob pattern under the workspace or a subdirectory. Honors .gitignore inside Git repositories and skips hidden/dependency directories.",
     promptSnippet: "Find files matching a glob pattern.",
     parameters: Type.Object({
       pattern: Type.String({
@@ -383,39 +664,63 @@ export function createFindTool(cwd: string): RookToolDefinition {
       const results: string[] = [];
       let truncated = false;
 
-      const walk = async (dir: string, depth: number): Promise<void> => {
-        if (signal?.aborted || depth > MAX_FIND_DEPTH || results.length >= limit) {
-          return;
-        }
-        let entries;
-        try {
-          entries = await readdir(dir, { withFileTypes: true });
-        } catch {
-          return;
-        }
-        entries.sort((a, b) => a.name.localeCompare(b.name));
-        for (const entry of entries) {
-          if (signal?.aborted) return;
-          if (entry.name.startsWith(".") || SKIPPED_DIRS.has(entry.name)) continue;
-          if (entry.isSymbolicLink()) continue;
-          const full = join(dir, entry.name);
-          const rel = relative(baseDir, full).replaceAll("\\", "/");
-          if (entry.isDirectory()) {
-            await walk(full, depth + 1);
-            continue;
-          }
-          const candidate = matchBasenameOnly ? entry.name : rel;
+      const gitFiles = await listGitFiles(baseDir, signal);
+      if (gitFiles) {
+        gitFiles.sort((a, b) => a.localeCompare(b));
+        for (const rel of gitFiles) {
+          if (signal?.aborted) break;
+          const base = rel.split("/").pop() ?? rel;
+          const candidate = matchBasenameOnly ? base : rel;
           if (matcher.test(candidate) || matcher.test(rel)) {
             if (results.length >= limit) {
               truncated = true;
-              return;
+              break;
             }
             results.push(rel);
           }
         }
-      };
+      } else {
+        const walk = async (dir: string, depth: number): Promise<void> => {
+          if (
+            signal?.aborted ||
+            depth > MAX_FIND_DEPTH ||
+            results.length >= limit
+          ) {
+            return;
+          }
+          let entries;
+          try {
+            entries = await readdir(dir, { withFileTypes: true });
+          } catch {
+            return;
+          }
+          entries.sort((a, b) => a.name.localeCompare(b.name));
+          for (const entry of entries) {
+            if (signal?.aborted) return;
+            if (entry.name.startsWith(".") || SKIPPED_DIRS.has(entry.name)) {
+              continue;
+            }
+            if (entry.isSymbolicLink()) continue;
+            const full = join(dir, entry.name);
+            const rel = relative(baseDir, full).replaceAll("\\", "/");
+            if (entry.isDirectory()) {
+              await walk(full, depth + 1);
+              continue;
+            }
+            const candidate = matchBasenameOnly ? entry.name : rel;
+            if (matcher.test(candidate) || matcher.test(rel)) {
+              if (results.length >= limit) {
+                truncated = true;
+                return;
+              }
+              results.push(rel);
+            }
+          }
+        };
 
-      await walk(baseDir, 0);
+        await walk(baseDir, 0);
+      }
+
       const text = results.length
         ? `${results.join("\n")}${truncated ? `\n\n[Truncated at ${limit} results.]` : ""}`
         : "No files found matching pattern.";
@@ -470,11 +775,14 @@ export function createLsTool(cwd: string): RookToolDefinition {
   });
 }
 
-export function createBuiltinFsTools(cwd: string): RookToolDefinition[] {
+export function createBuiltinFsTools(
+  cwd: string,
+  options: BuiltinFsToolsOptions = {},
+): RookToolDefinition[] {
   return [
-    createReadTool(cwd),
-    createEditTool(cwd),
-    createWriteTool(cwd),
+    createReadTool(cwd, options),
+    createEditTool(cwd, options),
+    createWriteTool(cwd, options),
     createFindTool(cwd),
     createLsTool(cwd),
   ];
