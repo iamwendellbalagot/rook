@@ -1,6 +1,12 @@
 # Work Handoff Status
 
-## Current handoff — Packaging & hygiene cleanup (`package.json`, `tsconfig.build.json`, `scripts/patch-pi-oauth-page.mjs`, `.prettierignore`) (2026-12-06)
+## Current handoff — Internal module cleanup (`src/protocol/`, `src/runtime/`, `src/tui/`) (2026-12-06)
+
+- **Protocol & runtime helpers (`src/protocol/stdio-helpers.ts`, `src/runtime/gateway-helpers.ts`):** Extracted JSON-RPC helper types, model/auth record formatters, error redaction, compaction threshold/summary helpers, skill discovery, loop guard, and PLYTH empty stats out of `stdio.ts` (`1,433` -> `1,304` lines) and `rook-agent-gateway.ts` (`1,603` -> `1,417` lines), keeping all exports compatible.
+- **TUI components & formatters (`src/tui/components.ts`, `src/tui/formatters.ts`):** Extracted shared modal/list/header/shortcut/permission panel components and formatting utilities out of `rook-tui.ts` (`2,958` -> `2,212` lines).
+- **Validation:** `npm run lint`, `npm run typecheck`, `npm run build`, `npm run smoke`, `npm run test:harness`, focused `vitest run tests/protocol/stdio.test.ts tests/pty/rook-tui.test.ts tests/runtime/` (4 files / 70 passed on ABI-147 Node), and `git diff --check`.
+
+## Previous handoff — Packaging & hygiene cleanup (`package.json`, `tsconfig.build.json`, `scripts/patch-pi-oauth-page.mjs`, `.prettierignore`) (2026-12-06)
 
 - **OAuth callback page packaging (`package.json`, `scripts/patch-pi-oauth-page.mjs`):** Added `assets/rook-oauth-page/` and `scripts/patch-pi-oauth-page.mjs` to `files`, wired `"postinstall": "node scripts/patch-pi-oauth-page.mjs"`, and resolved `@earendil-works/pi-ai/utils/oauth-page` via `import.meta.resolve` so both standalone `npm install` and Laplace's `stage-rook-runtime.mjs` retain Rook's custom OAuth page.
 - **Tarball & dead-shim cleanup (`tsconfig.build.json`, `package.json`, `.prettierignore`, removed `src/pi/bash-tool.ts`):** Excluded `src/eval/**`, disabled `.d.ts`/`.js.map` emission for the CLI-only package, omitted internal `docs/` from `files` (tarball shrunk from 279 files / 1.8 MB unpacked to 99 files / 1.1 MB), updated `.prettierignore` (`dist/`, `coverage/`, `evals/`), formatted source/test/script files, and deleted unused `src/pi/bash-tool.ts` (updating `tests/pi/bash-tool.test.ts` to import directly from `src/runtime/tools/bash-tool.ts`).
