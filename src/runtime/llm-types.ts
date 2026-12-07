@@ -14,14 +14,24 @@ export type ThinkingLevel =
   | "high"
   | "xhigh";
 
+/**
+ * Provider wire metadata (signatures, encrypted reasoning, item IDs, redaction)
+ * must survive the round trip through session history. Dropping it breaks
+ * Anthropic message threads, OpenAI/Codex reasoning and item continuity, and
+ * Gemini thought chains, and forces full re-prefill on every tool turn.
+ */
 export interface TextPart {
   type: "text";
   text: string;
+  textSignature?: string;
 }
 
 export interface ThinkingPart {
   type: "thinking";
   thinking: string;
+  thinkingSignature?: string;
+  redacted?: boolean;
+  /** Legacy field from sessions written before wire metadata was preserved. */
   signature?: string;
 }
 
@@ -36,6 +46,8 @@ export interface ToolCallPart {
   id: string;
   name: string;
   arguments: Record<string, unknown>;
+  thoughtSignature?: string;
+  namespace?: string;
 }
 
 export type UserContentPart = TextPart | ImagePart;
@@ -73,6 +85,8 @@ export interface AssistantMessage {
   usage?: TokenUsage;
   stopReason: StopReason;
   errorMessage?: string;
+  /** Provider thinking level used for this reply (managed-effort replay). */
+  providerThinkingLevel?: string;
   timestamp: number;
 }
 
@@ -151,6 +165,7 @@ export interface LlmStreamRequest {
 
 export interface RookLlmProviderAdapter {
   stream(request: LlmStreamRequest): AsyncIterable<LlmStreamChunk>;
+  releaseSession?(sessionId: string): void;
   isContextOverflowError(
     message: AssistantMessage,
     contextWindow: number,

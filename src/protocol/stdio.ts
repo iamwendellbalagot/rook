@@ -164,6 +164,8 @@ export async function runStdioProtocol(
       event,
     };
     notification("session/update", journal ? journal.append(update) : update);
+    // Streamed deltas ride the journal's batched write; everything else is a durable boundary.
+    if (event.type === "text_delta") return;
     void journal
       ?.flush()
       .catch((error: unknown) =>

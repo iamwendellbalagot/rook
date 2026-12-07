@@ -622,6 +622,7 @@ export async function createRookAgentGateway(
     getSession: () => session,
     getModel: () => activeModel,
     getThinkingLevel: () => thinkingLevel,
+    getMaxOutputTokens: () => options.maxOutputTokensPerResponse,
     getBaseSystemPrompt: () =>
       buildBaseSystemPrompt({
         cwd,
@@ -1088,6 +1089,7 @@ export async function createRookAgentGateway(
         "session_before_switch",
         makeExtCtx(),
       );
+      adapter.releaseSession?.(session.getSessionId());
       session = options.ephemeralSession
         ? RookSessionStore.inMemory(cwd)
         : RookSessionStore.create(cwd, options.sessionDir);
@@ -1105,6 +1107,7 @@ export async function createRookAgentGateway(
         "session_before_switch",
         makeExtCtx(),
       );
+      adapter.releaseSession?.(session.getSessionId());
       session = RookSessionStore.open(path, cwd);
       fileTracker.clear();
       await restoreFromSession();
@@ -1345,7 +1348,9 @@ export async function createRookAgentGateway(
     async dispose(): Promise<void> {
       loop.abort();
       backgroundJobs.clear();
+      await taskState.flush().catch(() => undefined);
       await mcpManager.disconnectAll();
+      adapter.releaseSession?.(session.getSessionId());
       handlers.clear();
     },
   };

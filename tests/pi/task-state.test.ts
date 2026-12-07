@@ -27,6 +27,7 @@ it("restores structured handoffs and marks unfinished tools interrupted, without
   await state.started("unknown-result", "bash");
   await state.started("read", "read");
   await state.finished("read", false);
+  await state.flush();
   const resumed = new TaskState(root);
   await resumed.bind("/workspace", "session-a");
   expect(resumed.snapshot()).toMatchObject({
@@ -53,6 +54,7 @@ it("bounds long provider tool-call IDs and tool names instead of aborting the ru
   await state.bind("/workspace", "session-long-ids");
   await state.started(longId, longTool);
   await state.finished(longId, false);
+  await state.flush();
   const resumed = new TaskState(root);
   await resumed.bind("/workspace", "session-long-ids");
   const [operation] = resumed.snapshot().operations;
@@ -62,6 +64,32 @@ it("bounds long provider tool-call IDs and tool names instead of aborting the ru
     status: "succeeded",
   });
   expect(operation!.id).toHaveLength(64);
+});
+
+it("persists mutating tool operations immediately but coalesces read-only ones", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-task-durable-"));
+  roots.push(root);
+  const state = new TaskState(root);
+  await state.bind("/workspace", "session-durable");
+  await state.started("edit-1", "edit");
+  const durable = new TaskState(root);
+  await durable.bind("/workspace", "session-durable");
+  expect(durable.snapshot().operations).toEqual([
+    { id: "edit-1", tool: "edit", status: "interrupted" },
+  ]);
+  await state.started("read-1", "read");
+  const beforeFlush = new TaskState(root);
+  await beforeFlush.bind("/workspace", "session-durable");
+  expect(beforeFlush.snapshot().operations.map((op) => op.id)).toEqual([
+    "edit-1",
+  ]);
+  await state.flush();
+  const afterFlush = new TaskState(root);
+  await afterFlush.bind("/workspace", "session-durable");
+  expect(afterFlush.snapshot().operations.map((op) => op.id)).toEqual([
+    "edit-1",
+    "read-1",
+  ]);
 });
 
 it("keeps original goal and exact later prompts until explicit completion", async () => {

@@ -1,26 +1,31 @@
 import { extname } from "node:path";
-import ts from "typescript-legacy";
+import type ts from "typescript-legacy";
+import { loadTypeScript } from "../typescript-runtime.js";
 
 const MAX_SYNTAX_CHECK_BYTES = 256 * 1024;
 const MAX_DIAGNOSTICS = 3;
 
-const SCRIPT_KIND_BY_EXT: Record<string, ts.ScriptKind> = {
-  ".ts": ts.ScriptKind.TS,
-  ".mts": ts.ScriptKind.TS,
-  ".cts": ts.ScriptKind.TS,
-  ".tsx": ts.ScriptKind.TSX,
-  ".js": ts.ScriptKind.JS,
-  ".mjs": ts.ScriptKind.JS,
-  ".cjs": ts.ScriptKind.JS,
-  ".jsx": ts.ScriptKind.JSX,
+const SCRIPT_KIND_BY_EXT: Record<string, "TS" | "TSX" | "JS" | "JSX"> = {
+  ".ts": "TS",
+  ".mts": "TS",
+  ".cts": "TS",
+  ".tsx": "TSX",
+  ".js": "JS",
+  ".mjs": "JS",
+  ".cjs": "JS",
+  ".jsx": "JSX",
 };
 
 /**
- * Fast (<50 ms) syntax-only check run immediately after `edit` / `write`.
- * Never runs typechecking or blocks the write; returns concise syntax warnings
- * so the model can self-correct on the very next turn.
+ * Fast syntax-only check run immediately after `edit` / `write`. Never runs
+ * typechecking or blocks the write; returns concise syntax warnings so the model
+ * can self-correct on the very next turn. The TypeScript parser loads on first
+ * use for JS/TS files only.
  */
-export function checkFileSyntax(filePath: string, content: string): string[] {
+export async function checkFileSyntax(
+  filePath: string,
+  content: string,
+): Promise<string[]> {
   if (Buffer.byteLength(content, "utf8") > MAX_SYNTAX_CHECK_BYTES) {
     return [];
   }
@@ -36,17 +41,20 @@ export function checkFileSyntax(filePath: string, content: string): string[] {
     }
   }
 
-  const scriptKind = SCRIPT_KIND_BY_EXT[ext];
-  if (!scriptKind) return [];
+  const scriptKindName = SCRIPT_KIND_BY_EXT[ext];
+  if (!scriptKindName) return [];
 
   try {
+    const ts = await loadTypeScript();
     const sourceFile = ts.createSourceFile(
       filePath,
       content,
       ts.ScriptTarget.Latest,
       true,
-      scriptKind,
-    ) as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] };
+      ts.ScriptKind[scriptKindName],
+    ) as ts.SourceFile & {
+      parseDiagnostics?: readonly ts.Diagnostic[];
+    };
 
     const diagnostics = sourceFile.parseDiagnostics ?? [];
     if (!diagnostics.length) return [];

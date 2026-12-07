@@ -12,6 +12,27 @@ import type { GitSnapshot, RepositoryIdentity } from "../repo/workspace.js";
 const execFileAsync = promisify(execFile);
 
 export const MAX_INDEXED_FILES = 4000;
+const INDEX_IO_CONCURRENCY = 32;
+
+/** Runs `fn` over `items` with bounded concurrency; results keep input order. */
+async function mapBounded<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workers = Math.min(limit, items.length);
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex++;
+        results[index] = await fn(items[index]!);
+      }
+    }),
+  );
+  return results;
+}
 const MAX_FILE_BYTES = 128 * 1024;
 const MAX_CO_CHANGE_COMMITS = 150;
 const MAX_CO_CHANGE_FILES_PER_COMMIT = 20;
@@ -290,37 +311,45 @@ export async function syncCodebaseIndex(
     sizeBytes: number;
   }> = [];
 
-  for (const rawPath of candidates) {
-    const rel = normalizeRepoRelative(rawPath);
-    if (!rel || isSensitiveRelativePath(rel)) continue;
-    const absolute = resolve(root, rel);
-    try {
-      const info = await lstat(absolute);
-      if (
-        info.isSymbolicLink() ||
-        !info.isFile() ||
-        info.nlink > 1 ||
-        info.size > MAX_FILE_BYTES
-      ) {
-        continue;
+  const scanned = await mapBounded(
+    candidates,
+    INDEX_IO_CONCURRENCY,
+    async (rawPath) => {
+      const rel = normalizeRepoRelative(rawPath);
+      if (!rel || isSensitiveRelativePath(rel)) return undefined;
+      try {
+        const info = await lstat(resolve(root, rel));
+        if (
+          info.isSymbolicLink() ||
+          !info.isFile() ||
+          info.nlink > 1 ||
+          info.size > MAX_FILE_BYTES
+        ) {
+          return undefined;
+        }
+        return { rel, mtimeMs: info.mtimeMs, sizeBytes: info.size };
+      } catch {
+        // Ignore files disappearing mid-scan.
+        return undefined;
       }
-      currentPaths.add(rel);
-      const prev = existingByPath.get(rel);
-      if (
-        prev &&
-        prev.mtimeMs === info.mtimeMs &&
-        prev.sizeBytes === info.size
-      ) {
-        continue;
-      }
-      changedPaths.push({
-        path: rel,
-        mtimeMs: info.mtimeMs,
-        sizeBytes: info.size,
-      });
-    } catch {
-      // Ignore files disappearing mid-scan.
+    },
+  );
+  for (const entry of scanned) {
+    if (!entry) continue;
+    currentPaths.add(entry.rel);
+    const prev = existingByPath.get(entry.rel);
+    if (
+      prev &&
+      prev.mtimeMs === entry.mtimeMs &&
+      prev.sizeBytes === entry.sizeBytes
+    ) {
+      continue;
     }
+    changedPaths.push({
+      path: entry.rel,
+      mtimeMs: entry.mtimeMs,
+      sizeBytes: entry.sizeBytes,
+    });
   }
 
   const deletedPaths = existingRows
@@ -333,24 +362,32 @@ export async function syncCodebaseIndex(
   const allKnownPaths = new Set(currentPaths);
   const now = new Date().toISOString();
   const parsedUpdates: Omit<IndexedRepoFile, "repoId">[] = [];
-  for (const item of changedPaths) {
-    const absolute = resolve(root, item.path);
-    try {
-      if ((await realpath(absolute)) !== absolute) continue;
-      const content = await readFile(absolute, "utf8");
-      if (content.includes("\0")) continue;
-      parsedUpdates.push({
-        path: item.path,
-        mtimeMs: item.mtimeMs,
-        sizeBytes: item.sizeBytes,
-        symbols: extractFileSymbols(content, item.path),
-        imports: extractFileImports(content, item.path, allKnownPaths),
-        isTest: isTestFilePath(item.path),
-        updatedAt: now,
-      });
-    } catch {
-      // Skip unreadable file cleanly.
-    }
+  const parsed = await mapBounded(
+    changedPaths,
+    INDEX_IO_CONCURRENCY,
+    async (item) => {
+      const absolute = resolve(root, item.path);
+      try {
+        if ((await realpath(absolute)) !== absolute) return undefined;
+        const content = await readFile(absolute, "utf8");
+        if (content.includes("\0")) return undefined;
+        return {
+          path: item.path,
+          mtimeMs: item.mtimeMs,
+          sizeBytes: item.sizeBytes,
+          symbols: extractFileSymbols(content, item.path),
+          imports: extractFileImports(content, item.path, allKnownPaths),
+          isTest: isTestFilePath(item.path),
+          updatedAt: now,
+        };
+      } catch {
+        // Skip unreadable file cleanly.
+        return undefined;
+      }
+    },
+  );
+  for (const update of parsed) {
+    if (update) parsedUpdates.push(update);
   }
   if (parsedUpdates.length > 0) {
     store.upsertIndexedFiles(repository.id, parsedUpdates);

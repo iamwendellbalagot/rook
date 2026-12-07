@@ -1,5 +1,6 @@
 import type {
   AssistantMessage,
+  CacheRetention,
   LlmToolSpec,
   RookLlmProviderAdapter,
   RookMessage,
@@ -35,6 +36,22 @@ const BASE_RETRY_DELAY_MS = 1_200;
 const MAX_TURNS_PER_RUN = 100;
 const MAX_PARALLEL_READ_TOOLS = 6;
 
+/**
+ * Prompt-cache retention for provider requests: "short" by default, overridable with
+ * ROOK_CACHE_RETENTION=none|short|long. `long` trades a higher cache-write price for
+ * hits after multi-minute pauses between Dock turns.
+ */
+const PROMPT_CACHE_RETENTION: CacheRetention =
+  parseCacheRetention(process.env.ROOK_CACHE_RETENTION) ?? "short";
+
+function parseCacheRetention(
+  value: string | undefined,
+): CacheRetention | undefined {
+  return value === "none" || value === "short" || value === "long"
+    ? value
+    : undefined;
+}
+
 const CONCURRENT_SAFE_TOOLS = new Set([
   "read",
   "find",
@@ -53,6 +70,7 @@ export interface AgentLoopConfig {
   getSession: () => RookSessionStore;
   getModel: () => RookModelDescriptor | undefined;
   getThinkingLevel: () => ThinkingLevel;
+  getMaxOutputTokens?: () => number | undefined;
   getBaseSystemPrompt: () => string;
   getActiveTools: () => readonly RookToolDefinition[];
   getSkills?: () => readonly { name: string }[];
@@ -355,6 +373,8 @@ export class AgentLoop {
     signal: AbortSignal,
   ): Promise<AssistantMessage> {
     let attempt = 0;
+    const maxTokens = this.config.getMaxOutputTokens?.();
+    const cacheRetention = PROMPT_CACHE_RETENTION;
     while (true) {
       let finalMessage: AssistantMessage | undefined;
       try {
@@ -364,7 +384,8 @@ export class AgentLoop {
           messages,
           tools,
           thinkingLevel: this.config.getThinkingLevel(),
-          cacheRetention: "short",
+          ...(maxTokens !== undefined ? { maxTokens } : {}),
+          ...(cacheRetention !== undefined ? { cacheRetention } : {}),
           sessionId: this.config.getSession().getSessionId(),
           signal,
         });

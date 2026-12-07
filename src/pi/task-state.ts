@@ -43,10 +43,24 @@ const empty = (): DurableTaskState => ({
 });
 
 /** Private session-scoped state, independent of narrative compaction. Never replays tools. */
+const LAZY_PERSIST_MS = 250;
+const READ_ONLY_TOOLS = new Set([
+  "read",
+  "find",
+  "ls",
+  "rook_search",
+  "rook_map",
+  "rook_inspect",
+  "rook_code",
+  "rook_history",
+]);
+
 export class TaskState {
   private state = empty();
   private path: string | undefined;
   private writes = Promise.resolve();
+  private dirty = false;
+  private lazyTimer: ReturnType<typeof setTimeout> | undefined;
   private handoff = false;
   private appendSessionState: ((state: DurableTaskState) => void) | undefined;
   constructor(private readonly directory = join(rookHome(), "tasks")) {}
@@ -203,7 +217,7 @@ export class TaskState {
       tool: operationTool,
       status: "started",
     });
-    await this.persist();
+    await this.persistOperation(operationTool);
   }
   async finished(id: string, failed: boolean): Promise<void> {
     const operationId = boundedOperationId(id);
@@ -211,14 +225,47 @@ export class TaskState {
       (item) => item.id === operationId,
     );
     if (operation) operation.status = failed ? "failed" : "succeeded";
-    await this.persist();
+    await this.persistOperation(operation?.tool ?? "");
   }
+  /**
+   * Mutating and shell operations persist at once: an unfinished `edit` or `bash` is
+   * what resume must detect as interrupted. Read-only operations cannot change
+   * anything, so their ledger entries are coalesced.
+   */
+  private persistOperation(tool: string): Promise<void> {
+    if (READ_ONLY_TOOLS.has(tool)) {
+      this.scheduleLazyPersist();
+      return Promise.resolve();
+    }
+    return this.persist();
+  }
+  /** Writes any pending tool-ledger changes and waits for the sidecar to be durable. */
   async flush(): Promise<void> {
+    if (this.lazyTimer) {
+      clearTimeout(this.lazyTimer);
+      this.lazyTimer = undefined;
+    }
+    if (this.dirty) await this.persist();
     await this.writes;
+  }
+  /**
+   * Tool start/finish events arrive in bursts (parallel reads). Coalescing them keeps
+   * the sidecar and session log from being rewritten once per tool call; the state
+   * itself stays synchronously current in memory.
+   */
+  private scheduleLazyPersist(): void {
+    this.dirty = true;
+    if (!this.path || this.lazyTimer) return;
+    this.lazyTimer = setTimeout(() => {
+      this.lazyTimer = undefined;
+      void this.flush().catch(() => undefined);
+    }, LAZY_PERSIST_MS);
+    this.lazyTimer.unref?.();
   }
   private persist(): Promise<void> {
     if (!this.path) return Promise.resolve();
     const path = this.path;
+    this.dirty = false;
     this.state.revision++;
     const text = JSON.stringify(this.state);
     if (Buffer.byteLength(text) > 128 * 1024)
@@ -333,11 +380,13 @@ export function createTaskStateExtension(
         if (event.toolName !== "rook_task")
           await state.finished(event.toolCallId, event.isError);
       });
-      pi.on("session_compact", () => {
+      pi.on("session_compact", async () => {
         state.markCompacted();
+        await state.flush();
       });
-      pi.on("agent_settled", (event) => {
+      pi.on("agent_settled", async (event) => {
         if (!event.aborted) state.clearHandoff();
+        await state.flush();
       });
       pi.on("context", (event) => {
         if (!state.needsHandoff()) return;

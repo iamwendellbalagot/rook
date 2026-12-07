@@ -217,6 +217,44 @@ describe("repository instructions", () => {
       }),
     ).resolves.toBeUndefined();
   });
+
+  it("does not re-append unchanged guidance on later turns, so the cached prefix stays in place", async () => {
+    const handlers = new Map<string, (...args: any[]) => any>();
+    const extension = createRepositoryInstructionsExtension(async () => ({
+      content: "<rules>keep</rules>",
+      files: ["AGENTS.md"],
+    })) as unknown as { factory(api: ExtensionAPI): void };
+    extension.factory({
+      on: (event: string, callback: (...args: any[]) => any) =>
+        handlers.set(event, callback),
+    } as unknown as ExtensionAPI);
+    const before = handlers.get("before_agent_start")!;
+    const context = handlers.get("context")!;
+    const turn = (prompt: string) =>
+      before({
+        type: "before_agent_start",
+        messageType: "user",
+        prompt,
+        systemPrompt: "base",
+        systemPromptOptions: {} as never,
+      });
+
+    expect(await turn("one")).toBeDefined();
+    const persisted = {
+      role: "custom",
+      customType: "rook-repository-instructions",
+      content: "<rules>keep</rules>",
+      display: false,
+      timestamp: 2,
+    };
+    const history = [{ role: "user", content: "one", timestamp: 1 }, persisted];
+    expect(await turn("two")).toBeUndefined();
+    const messages = [
+      ...history,
+      { role: "user", content: "two", timestamp: 3 },
+    ];
+    expect(context({ type: "context", messages })).toEqual({ messages });
+  });
 });
 
 async function tempDirectory(): Promise<string> {

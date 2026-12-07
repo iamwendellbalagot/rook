@@ -9,7 +9,11 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { defineTool } from "../runtime/types.js";
 import { Type } from "typebox";
-import ts from "typescript-legacy";
+import type ts from "typescript-legacy";
+import {
+  loadTypeScript,
+  type TypeScript,
+} from "../runtime/typescript-runtime.js";
 import { inspectExternalCode } from "./external-code-intelligence.js";
 
 const MAX_FILES = 1000;
@@ -82,7 +86,8 @@ export function createCodeIntelligenceTool(
           signal,
         );
       }
-      const project = getOrCreateLanguageService(root, file);
+      const typescript = await loadTypeScript();
+      const project = getOrCreateLanguageService(typescript, root, file);
       try {
         const limit = input.limit ?? MAX_RESULTS;
         let lines: string[];
@@ -99,8 +104,8 @@ export function createCodeIntelligenceTool(
             const location = diagnosticLocation(diagnostic, root);
             const code = `TS${diagnostic.code}`;
             const category =
-              ts.DiagnosticCategory[diagnostic.category]?.toLowerCase();
-            return `${location}${location ? ": " : ""}${category} ${code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`;
+              typescript.DiagnosticCategory[diagnostic.category]?.toLowerCase();
+            return `${location}${location ? ": " : ""}${category} ${code}: ${typescript.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`;
           });
           resultTruncated = diagnostics.length > limit;
           if (diagnostics.length === 0)
@@ -261,7 +266,11 @@ function getSafeConfigMtime(root: string): number {
   }
 }
 
-function getOrCreateLanguageService(root: string, requestedFile: string) {
+function getOrCreateLanguageService(
+  ts: TypeScript,
+  root: string,
+  requestedFile: string,
+) {
   const currentConfigMtime = getSafeConfigMtime(root);
   const existing = cachedProjects.get(root);
   if (existing && existing.configMtimeMs === currentConfigMtime) {
@@ -371,7 +380,7 @@ function getOrCreateLanguageService(root: string, requestedFile: string) {
         if (prev && prev.mtimeMs === stats.mtimeMs) {
           return prev.snapshot;
         }
-        const content = safeRead(file, root, options);
+        const content = safeRead(ts, file, root, options);
         const snapshot =
           content === undefined
             ? undefined
@@ -381,7 +390,7 @@ function getOrCreateLanguageService(root: string, requestedFile: string) {
         versions.set(file, curVer + 1);
         return snapshot;
       } catch {
-        const content = safeRead(file, root, options);
+        const content = safeRead(ts, file, root, options);
         return content === undefined
           ? undefined
           : ts.ScriptSnapshot.fromString(content);
@@ -389,8 +398,8 @@ function getOrCreateLanguageService(root: string, requestedFile: string) {
     },
     getCurrentDirectory: () => root,
     getDefaultLibFileName: ts.getDefaultLibFilePath,
-    fileExists: (file) => safeRead(file, root, options) !== undefined,
-    readFile: (file) => safeRead(file, root, options),
+    fileExists: (file) => safeRead(ts, file, root, options) !== undefined,
+    readFile: (file) => safeRead(ts, file, root, options),
     readDirectory: (_path, extensions) =>
       fileNames.filter(
         (file) =>
@@ -450,6 +459,7 @@ function listProjectFiles(root: string): string[] {
 }
 
 function safeRead(
+  ts: TypeScript,
   path: string,
   root: string,
   options: ts.CompilerOptions,

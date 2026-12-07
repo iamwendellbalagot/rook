@@ -128,10 +128,14 @@ export function createRepositoryInstructionsExtension(
     factory(pi: ExtensionAPI) {
       let prompt = "";
       let current = "";
+      // Content already persisted into this session; re-appending identical guidance each turn
+      // would duplicate it and move it, which invalidates the cached conversation prefix.
+      let persisted = "";
       const paths = new Set<string>();
       pi.on("session_start", () => {
         prompt = "";
         current = "";
+        persisted = "";
         paths.clear();
       });
       pi.on("before_agent_start", async (event) => {
@@ -141,7 +145,8 @@ export function createRepositoryInstructionsExtension(
         try {
           const result = await compose(event.prompt);
           current = result.content;
-          if (!result.content) return;
+          if (!result.content || result.content === persisted) return;
+          persisted = result.content;
           return {
             message: {
               customType: "rook-repository-instructions",
@@ -176,28 +181,22 @@ export function createRepositoryInstructionsExtension(
         }
       });
       pi.on("context", (event) => {
-        if (!current) return;
-        const existing = event.messages.filter(
-          (message) =>
-            message.role === "custom" &&
-            message.customType === "rook-repository-instructions",
-        );
-        if (
-          existing.length === 1 &&
-          "content" in existing[0]! &&
-          existing[0]!.content === current
-        ) {
+        const isInstruction = (message: (typeof event.messages)[number]) =>
+          message.role === "custom" &&
+          message.customType === "rook-repository-instructions";
+        const existing = event.messages.filter(isInstruction);
+        if (!current) {
+          // Guidance was removed mid-session; stale copies must not keep steering the model.
+          if (existing.length === 0) return;
+          return { messages: event.messages.filter((m) => !isInstruction(m)) };
+        }
+        const latest = existing.at(-1);
+        if (latest && "content" in latest && latest.content === current) {
           return { messages: event.messages };
         }
         return {
           messages: [
-            ...event.messages.filter(
-              (message) =>
-                !(
-                  message.role === "custom" &&
-                  message.customType === "rook-repository-instructions"
-                ),
-            ),
+            ...event.messages.filter((m) => !isInstruction(m)),
             {
               role: "custom",
               customType: "rook-repository-instructions",

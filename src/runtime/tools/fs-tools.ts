@@ -538,7 +538,7 @@ export function createEditTool(
         original,
         working,
       );
-      const syntaxErrors = checkFileSyntax(target, working);
+      const syntaxErrors = await checkFileSyntax(target, working);
       const syntaxNote = syntaxErrors.length
         ? `\n\n[Syntax warning in ${params.path}:\n${syntaxErrors.map((e) => `- ${e}`).join("\n")}]`
         : "";
@@ -598,7 +598,7 @@ export function createWriteTool(
           ? createUnifiedDiff(displayPath, previous, params.content)
           : undefined;
       const bytes = Buffer.byteLength(params.content, "utf8");
-      const syntaxErrors = checkFileSyntax(target, params.content);
+      const syntaxErrors = await checkFileSyntax(target, params.content);
       const syntaxNote = syntaxErrors.length
         ? `\n\n[Syntax warning in ${params.path}:\n${syntaxErrors.map((e) => `- ${e}`).join("\n")}]`
         : "";

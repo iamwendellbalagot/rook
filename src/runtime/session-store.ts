@@ -29,6 +29,12 @@ import { getDefaultSessionsDir } from "./paths.js";
 
 const SESSION_FORMAT_VERSION = 3;
 
+/** Session summaries keyed by file path; reused while the file's mtime and size are unchanged. */
+const sessionSummaryCache = new Map<
+  string,
+  { mtimeMs: number; size: number; info: SessionInfo }
+>();
+
 interface SessionHeader {
   type: "session";
   version: number;
@@ -168,6 +174,15 @@ export class RookSessionStore implements SessionBranchReader {
     for (const path of files) {
       try {
         const stat = statSync(path);
+        const cached = sessionSummaryCache.get(path);
+        if (
+          cached &&
+          cached.mtimeMs === stat.mtimeMs &&
+          cached.size === stat.size
+        ) {
+          sessions.push({ ...cached.info, modified: stat.mtime });
+          continue;
+        }
         const store = RookSessionStore.open(path, cwd);
         const branch = store.getBranch();
         const messages = branch.filter(
@@ -179,7 +194,7 @@ export class RookSessionStore implements SessionBranchReader {
         const firstMessage = firstUser
           ? extractMessageText(firstUser.message).slice(0, 120)
           : "";
-        sessions.push({
+        const info: SessionInfo = {
           id: store.getSessionId(),
           path,
           ...(firstMessage ? { name: firstMessage } : {}),
@@ -187,7 +202,13 @@ export class RookSessionStore implements SessionBranchReader {
           messageCount: messages.length,
           created: new Date(store.header.timestamp),
           modified: stat.mtime,
+        };
+        sessionSummaryCache.set(path, {
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          info,
         });
+        sessions.push(info);
       } catch {
         // Skip unreadable/corrupt session files
       }

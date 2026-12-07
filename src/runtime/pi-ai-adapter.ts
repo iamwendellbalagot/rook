@@ -1,7 +1,8 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
+  cleanupSessionResources,
   createProvider,
   defaultProviderAuthContext,
   envApiKeyAuth,
@@ -67,21 +68,57 @@ const VALID_CUSTOM_APIS: Record<string, () => ProviderStreams> = {
  */
 export class FileCredentialStore implements CredentialStore {
   private queue: Promise<void> = Promise.resolve();
+  private cache:
+    | {
+        ino: number;
+        mtimeMs: number;
+        size: number;
+        doc: Record<string, Credential>;
+      }
+    | undefined;
 
   constructor(private readonly filePath: string) {}
 
-  private async readDoc(): Promise<Record<string, Credential>> {
+  /**
+   * Parsed `auth.json`, reused while the file identity (inode, mtime, size) is
+   * unchanged. Writes always go through a rename, so inode changes on every save.
+   * Writers pass `fresh` to bypass the cache.
+   */
+  private async readDoc(fresh = false): Promise<Record<string, Credential>> {
+    let info: Awaited<ReturnType<typeof stat>>;
     try {
-      const raw = await readFile(this.filePath, "utf8");
-      const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      info = await stat(this.filePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+        this.cache = undefined;
         return {};
       }
-      return parsed as Record<string, Credential>;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return {};
       throw error;
     }
+    const cached = this.cache;
+    if (
+      !fresh &&
+      cached &&
+      cached.ino === info.ino &&
+      cached.mtimeMs === info.mtimeMs &&
+      cached.size === info.size
+    ) {
+      return cached.doc;
+    }
+    const raw = await readFile(this.filePath, "utf8");
+    // Malformed credentials must fail loudly; treating them as empty would let a write clobber them.
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+    const doc: Record<string, Credential> =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, Credential>)
+        : {};
+    this.cache = {
+      ino: info.ino,
+      mtimeMs: info.mtimeMs,
+      size: info.size,
+      doc,
+    };
+    return doc;
   }
 
   private async writeDoc(doc: Record<string, Credential>): Promise<void> {
@@ -92,6 +129,7 @@ export class FileCredentialStore implements CredentialStore {
       mode: 0o600,
     });
     await rename(tmp, this.filePath);
+    this.cache = undefined;
   }
 
   private serialize<T>(fn: () => Promise<T>): Promise<T> {
@@ -105,7 +143,7 @@ export class FileCredentialStore implements CredentialStore {
 
   async read(providerId: string): Promise<Credential | undefined> {
     const doc = await this.readDoc();
-    return doc[providerId];
+    return doc[providerId] ? structuredClone(doc[providerId]) : undefined;
   }
 
   async list(): Promise<readonly CredentialInfo[]> {
@@ -121,7 +159,7 @@ export class FileCredentialStore implements CredentialStore {
     fn: (current: Credential | undefined) => Promise<Credential | undefined>,
   ): Promise<Credential | undefined> {
     return this.serialize(async () => {
-      const doc = await this.readDoc();
+      const doc = await this.readDoc(true);
       const current = doc[providerId];
       const next = await fn(current);
       if (next !== undefined) {
@@ -134,7 +172,7 @@ export class FileCredentialStore implements CredentialStore {
 
   async delete(providerId: string): Promise<void> {
     await this.serialize(async () => {
-      const doc = await this.readDoc();
+      const doc = await this.readDoc(true);
       if (providerId in doc) {
         delete doc[providerId];
         await this.writeDoc(doc);
@@ -210,6 +248,11 @@ export class PiAiRuntimeAdapter
         }
       }),
     );
+  }
+
+  /** Frees provider-side continuation state (message threads, pooled sockets) for a finished session. */
+  releaseSession(sessionId: string): void {
+    cleanupSessionResources(sessionId);
   }
 
   async refresh(providerIds?: string[]): Promise<void> {
@@ -578,7 +621,7 @@ function toPiThinkingLevel(
   return level as ModelThinkingLevel;
 }
 
-function toPiMessages(messages: RookMessage[]): PiMessage[] {
+export function toPiMessages(messages: RookMessage[]): PiMessage[] {
   const result: PiMessage[] = [];
   for (const msg of messages) {
     if (msg.role === "user") {
@@ -598,10 +641,15 @@ function toPiMessages(messages: RookMessage[]): PiMessage[] {
     } else if (msg.role === "assistant") {
       result.push({
         role: "assistant",
-        content: msg.content as PiAssistantMessage["content"],
+        content: msg.content.map(
+          toPiAssistantPart,
+        ) as PiAssistantMessage["content"],
         api: (msg.api ?? "openai-completions") as Api,
         provider: msg.provider ?? "",
         model: msg.model ?? "",
+        ...(msg.providerThinkingLevel
+          ? { providerThinkingLevel: msg.providerThinkingLevel }
+          : {}),
         usage: {
           input: msg.usage?.input ?? 0,
           output: msg.usage?.output ?? 0,
@@ -629,18 +677,60 @@ function toPiMessages(messages: RookMessage[]): PiMessage[] {
   return result;
 }
 
-function fromPiAssistantMessage(msg: PiAssistantMessage): AssistantMessage {
+function toPiAssistantPart(part: AssistantContentPart): PiAssistantPart {
+  if (part.type === "text") {
+    return {
+      type: "text",
+      text: part.text,
+      ...(part.textSignature ? { textSignature: part.textSignature } : {}),
+    };
+  }
+  if (part.type === "thinking") {
+    const thinkingSignature = part.thinkingSignature ?? part.signature;
+    return {
+      type: "thinking",
+      thinking: part.thinking,
+      ...(thinkingSignature ? { thinkingSignature } : {}),
+      ...(part.redacted ? { redacted: true } : {}),
+    };
+  }
+  return {
+    type: "toolCall",
+    id: part.id,
+    name: part.name,
+    arguments: part.arguments as ToolCallPiArguments,
+    ...(part.thoughtSignature
+      ? { thoughtSignature: part.thoughtSignature }
+      : {}),
+    ...(part.namespace !== undefined ? { namespace: part.namespace } : {}),
+  };
+}
+
+type PiAssistantPart = PiAssistantMessage["content"][number];
+type ToolCallPiArguments = Extract<
+  PiAssistantPart,
+  { type: "toolCall" }
+>["arguments"];
+
+export function fromPiAssistantMessage(
+  msg: PiAssistantMessage,
+): AssistantMessage {
   const content: AssistantContentPart[] = [];
   for (const part of msg.content) {
     if (part.type === "text") {
-      content.push({ type: "text", text: part.text });
+      content.push({
+        type: "text",
+        text: part.text,
+        ...(part.textSignature ? { textSignature: part.textSignature } : {}),
+      });
     } else if (part.type === "thinking") {
       content.push({
         type: "thinking",
         thinking: part.thinking,
         ...(part.thinkingSignature
-          ? { signature: part.thinkingSignature }
+          ? { thinkingSignature: part.thinkingSignature }
           : {}),
+        ...(part.redacted ? { redacted: true } : {}),
       });
     } else if (part.type === "toolCall") {
       content.push({
@@ -648,16 +738,25 @@ function fromPiAssistantMessage(msg: PiAssistantMessage): AssistantMessage {
         id: part.id,
         name: part.name,
         arguments: part.arguments ?? {},
+        ...(part.thoughtSignature
+          ? { thoughtSignature: part.thoughtSignature }
+          : {}),
+        ...(part.namespace !== undefined ? { namespace: part.namespace } : {}),
       });
     }
   }
 
+  const providerThinkingLevel = (msg as { providerThinkingLevel?: unknown })
+    .providerThinkingLevel;
   return {
     role: "assistant",
     content,
     provider: msg.provider,
     model: msg.model,
     api: msg.api,
+    ...(typeof providerThinkingLevel === "string"
+      ? { providerThinkingLevel }
+      : {}),
     ...(msg.usage
       ? {
           usage: {
