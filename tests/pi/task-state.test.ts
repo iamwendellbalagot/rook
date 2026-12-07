@@ -44,6 +44,26 @@ it("restores structured handoffs and marks unfinished tools interrupted, without
   ).rejects.toThrow("limit");
 });
 
+it("bounds long provider tool-call IDs and tool names instead of aborting the run", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-task-long-ids-"));
+  roots.push(root);
+  const longId = `call_${"a".repeat(150)}|item_${"b".repeat(80)}`;
+  const longTool = "mcp__server__" + "t".repeat(80);
+  const state = new TaskState(root);
+  await state.bind("/workspace", "session-long-ids");
+  await state.started(longId, longTool);
+  await state.finished(longId, false);
+  const resumed = new TaskState(root);
+  await resumed.bind("/workspace", "session-long-ids");
+  const [operation] = resumed.snapshot().operations;
+  expect(operation).toMatchObject({
+    id: expect.any(String),
+    tool: longTool.slice(0, 64),
+    status: "succeeded",
+  });
+  expect(operation!.id).toHaveLength(64);
+});
+
 it("keeps original goal and exact later prompts until explicit completion", async () => {
   const root = await mkdtemp(join(tmpdir(), "rook-task-prompts-"));
   roots.push(root);

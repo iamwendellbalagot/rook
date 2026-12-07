@@ -1,6 +1,13 @@
 # Work Handoff Status
 
-## Current handoff — Updated Rook README header & tagline (2026-12-07)
+## Current handoff — Bounded durable task ledger IDs (2026-12-07)
+
+- **Fixed `Task operation metadata exceeds limit` (`src/pi/task-state.ts`):** `TaskState.started()` threw when a provider tool-call ID exceeded 128 chars or a tool name exceeded 64 chars, and the throw from `tool_execution_start` aborted the whole agent run. Long IDs are now SHA-256 hashed (64 hex chars) and tool names truncated to 64 chars, in both `started()` and `finished()`, so start/finish still match. Persisted ledger stays within `parseTaskState` limits.
+- **Regression test (`tests/pi/task-state.test.ts`):** Covers a 200+ char composite call ID and a 90+ char MCP tool name, including reload through `bind()`.
+- **Validation:** `npx vitest run tests/pi/task-state.test.ts` (10 passed), `npm run typecheck`, `npx prettier --check` on touched files.
+- **Not done:** Not published. Laplace's bundled runtime needs restaging (`pnpm stage:rook -- --local-rook ../rook`) or a new `rook-agent` release to pick this up.
+
+## Previous handoff — Updated Rook README header & tagline (2026-12-07)
 
 - **Updated `README.md`:** Replaced the `# Rook` text heading with the centered `assets/rook-oauth-page/rook-wordmark-dark.png` title image, centered the status badges, and replaced the opening tagline with direct plain-spoken copy.
 - **Validation:** Verified `npm run lint` (Prettier) and `git diff --check`.

@@ -185,8 +185,8 @@ export class TaskState {
     await this.persist();
   }
   async started(id: string, tool: string): Promise<void> {
-    if (id.length > 128 || tool.length > 64)
-      throw new Error("Task operation metadata exceeds limit");
+    const operationId = boundedOperationId(id);
+    const operationTool = tool.slice(0, 64);
     if (this.state.operations.length >= 100) {
       const terminal = this.state.operations.findIndex(
         (operation) =>
@@ -198,11 +198,18 @@ export class TaskState {
         );
       this.state.operations.splice(terminal, 1);
     }
-    this.state.operations.push({ id, tool, status: "started" });
+    this.state.operations.push({
+      id: operationId,
+      tool: operationTool,
+      status: "started",
+    });
     await this.persist();
   }
   async finished(id: string, failed: boolean): Promise<void> {
-    const operation = this.state.operations.find((item) => item.id === id);
+    const operationId = boundedOperationId(id);
+    const operation = this.state.operations.find(
+      (item) => item.id === operationId,
+    );
     if (operation) operation.status = failed ? "failed" : "succeeded";
     await this.persist();
   }
@@ -227,6 +234,11 @@ export class TaskState {
       });
     return this.writes;
   }
+}
+
+/** Provider tool-call IDs can exceed the 128-char ledger limit; hash them so the ledger still matches start to finish. */
+function boundedOperationId(id: string): string {
+  return id.length > 128 ? createHash("sha256").update(id).digest("hex") : id;
 }
 
 function isMissing(error: unknown): boolean {
