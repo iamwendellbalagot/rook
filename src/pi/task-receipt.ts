@@ -32,6 +32,14 @@ export interface TaskReceiptSummary {
 }
 const CHECK_PREFIX =
   /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test(?::[\w:-]{1,32})?|check|typecheck|lint|build)|(?:npx\s+)?(?:vitest|jest|mocha|pytest|tsc|eslint)|(?:go|cargo)\s+test|node\s+--test|python(?:3)?\s+-m\s+pytest)(?=\s|$)/;
+/** Failure output from a check that could not start because its tool or environment is missing. */
+const MISSING_ENVIRONMENT_OUTPUT =
+  /command not found|is not recognized as an internal or external command|spawn \S+ ENOENT|Executable not found|\bsh: \S+: not found|No module named |ERR_MODULE_NOT_FOUND|Cannot find (?:package|module) ['"](?![./])[^'"]+['"]/i;
+
+export function isMissingEnvironmentOutput(output: string): boolean {
+  return MISSING_ENVIRONMENT_OUTPUT.test(output);
+}
+
 const READ_ONLY_TOOLS = new Set([
   "read",
   "ls",
@@ -115,7 +123,7 @@ export class TaskReceipt {
     }
   }
 
-  finished(id: string, isError: boolean) {
+  finished(id: string, isError: boolean, output = "") {
     if (this.pendingEdits.has(id)) {
       const path = this.pendingEdits.get(id);
       this.pendingEdits.delete(id);
@@ -130,6 +138,11 @@ export class TaskReceipt {
         (key === id || key.startsWith(`${id}:`)) &&
         check.status === "started"
       ) {
+        if (isError && isMissingEnvironmentOutput(output)) {
+          // The check never ran: the tool, module, or environment it needs is absent.
+          check.status = "blocked";
+          continue;
+        }
         check.status = isError ? "failed or incomplete" : "passed";
         if (isError && !check.hadPriorEdit && this.edits.size === 0) {
           this.reproducedFailureObserved = true;

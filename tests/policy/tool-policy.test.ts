@@ -406,7 +406,7 @@ describe("host tool permissions", () => {
           "bash",
           {
             command:
-              "pnpm exec prettier --write pnpm-lock.yaml && git diff -- pnpm-lock.yaml && pnpm install --frozen-lockfile --ignore-scripts && npm ci --offline --ignore-scripts --no-audit --no-fund --prefix experiments/01-feasibility/desktop-probe",
+              "pnpm exec prettier --write pnpm-lock.yaml && git diff -- pnpm-lock.yaml",
           },
           "dev-chain",
         )
@@ -450,6 +450,75 @@ describe("host tool permissions", () => {
       expect(
         (await policy.check("bash", { command: unsafe }, unsafe)).allowed,
       ).toBe(false);
+    }
+  });
+
+  it("never bootstraps environments under auto-approve: installs need explicit one-time approval", async () => {
+    const { policy } = await workspace();
+    policy.setMode("build");
+    policy.setAutoApprove(true);
+    const requests: any[] = [];
+    policy.setExternalAccessPrompt(async (req) => {
+      requests.push(req);
+      return "deny";
+    });
+    const installs = [
+      "npm install",
+      "pnpm install --frozen-lockfile --ignore-scripts",
+      "npm ci --offline --ignore-scripts",
+      "pip install pytest",
+      "python3 -m venv .venv",
+      "uv venv && uv sync",
+      "poetry install",
+      "brew install jq",
+      "cargo install ripgrep",
+      "npx -y create-something",
+    ];
+    for (const [index, command] of installs.entries()) {
+      const id = `install-${index}`;
+      expect(
+        (await policy.check("bash", { command }, id)).allowed,
+        command,
+      ).toBe(false);
+      expect(requests.at(-1)).toMatchObject({
+        rememberAllowed: false,
+        reason: expect.stringContaining("Environment or package install"),
+      });
+      policy.finish(id);
+    }
+    expect(requests).toHaveLength(installs.length);
+    policy.setExternalAccessPrompt(async () => "once");
+    expect(
+      (
+        await policy.check(
+          "bash",
+          { command: "pip install pytest" },
+          "approved",
+        )
+      ).allowed,
+    ).toBe(true);
+    policy.finish("approved");
+  });
+
+  it("keeps existing project checks running without prompts under auto-approve", async () => {
+    const { policy } = await workspace();
+    policy.setMode("build");
+    policy.setAutoApprove(true);
+    policy.setExternalAccessPrompt(async () => {
+      throw new Error("verification checks must not prompt");
+    });
+    for (const [index, command] of [
+      "npm test",
+      "pnpm run typecheck",
+      "npx vitest run tests/policy",
+      "cargo test --locked --lib",
+    ].entries()) {
+      const id = `check-${index}`;
+      expect(
+        (await policy.check("bash", { command }, id)).allowed,
+        command,
+      ).toBe(true);
+      policy.finish(id);
     }
   });
 

@@ -309,6 +309,7 @@ export class ToolPolicy {
       const resources: PermissionResource[] = [];
       let request: ExternalAccessRequest;
       let remember = true;
+      let environmentSetup = false;
       if (shell) {
         const command = rawCommand as string;
         const timeoutSeconds = shellTimeout(input.timeout);
@@ -349,7 +350,16 @@ export class ToolPolicy {
           }
         }
         const isDestructive = isDestructiveShellCommand(command, scan.argv);
-        if (!scan.complete || scan.hasGlob || isDestructive) {
+        environmentSetup =
+          fullEffect !== "allow" &&
+          (scan.argv.some(isEnvironmentProvisioningCommand) ||
+            (!scan.complete && PROVISIONING_TEXT.test(command)));
+        if (
+          !scan.complete ||
+          scan.hasGlob ||
+          isDestructive ||
+          environmentSetup
+        ) {
           remember = false;
           if (!resources.some((item) => item.action === "shell"))
             resources.push({ action: "shell", resource: command });
@@ -375,11 +385,13 @@ export class ToolPolicy {
           destructive: isDestructive,
           reason: isDestructive
             ? "Destructive action: explicit one-time approval required."
-            : scan.complete && !scan.hasGlob
-              ? "Host execution: command inspection is best effort, not isolation."
-              : scan.hasGlob
-                ? "Shell glob wildcards require explicit approval to prevent unintentional path expansion."
-                : "Dynamic or unsupported shell syntax: explicit one-time approval required; nested effects cannot be inferred.",
+            : environmentSetup
+              ? "Environment or package install: Rook does not set up environments on its own; explicit one-time approval required."
+              : scan.complete && !scan.hasGlob
+                ? "Host execution: command inspection is best effort, not isolation."
+                : scan.hasGlob
+                  ? "Shell glob wildcards require explicit approval to prevent unintentional path expansion."
+                  : "Dynamic or unsupported shell syntax: explicit one-time approval required; nested effects cannot be inferred.",
         };
       } else if (READ_TOOLS.has(name) || mutation) {
         const target = await canonicalPath(
@@ -475,6 +487,7 @@ export class ToolPolicy {
           this.mode === "build" &&
           this.autoApprove &&
           !isDestructive &&
+          !environmentSetup &&
           !isExternalWrite &&
           !touchesSensitive;
 
@@ -589,7 +602,13 @@ export function createToolPolicyExtension(
         );
       });
       pi.on("tool_execution_end", async (event) => {
-        activeReceipt?.()?.finished(event.toolCallId, event.isError);
+        activeReceipt?.()?.finished(
+          event.toolCallId,
+          event.isError,
+          (event.result?.content ?? [])
+            .map((part) => (part.type === "text" ? part.text : ""))
+            .join("\n"),
+        );
         await policy.finishToolExecution(
           event.toolCallId,
           event.toolName,
@@ -813,6 +832,116 @@ const SAFE_PACKAGE_SUBCOMMANDS = new Set([
   "info",
   "view",
 ]);
+/**
+ * Commands that create or change host environments and toolchains (packages, virtualenvs,
+ * language versions, system packages). Rook never runs these on its own to make a check
+ * pass: they always need explicit approval, even under auto-approve, and are never remembered.
+ */
+const JS_PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
+const JS_PROVISIONING_SUBCOMMANDS = new Set([
+  "i",
+  "install",
+  "ci",
+  "add",
+  "update",
+  "up",
+  "upgrade",
+  "dlx",
+  "create",
+  "link",
+  "global",
+]);
+const PYTHON_PACKAGE_TOOLS = new Set([
+  "pip",
+  "pip3",
+  "pipenv",
+  "poetry",
+  "conda",
+  "mamba",
+  "micromamba",
+]);
+const SYSTEM_PACKAGE_MANAGERS = new Set([
+  "brew",
+  "apt",
+  "apt-get",
+  "apk",
+  "yum",
+  "dnf",
+  "pacman",
+  "zypper",
+  "gem",
+  "bundle",
+]);
+const VERSION_MANAGERS = new Set([
+  "mise",
+  "asdf",
+  "nvm",
+  "volta",
+  "pyenv",
+  "rbenv",
+  "fnm",
+]);
+const PROVISIONING_TEXT =
+  /\b(?:pip3?|pipx|poetry|pipenv|conda|mamba|micromamba)\s+(?:install|add|sync|create|inject)\b|\buv\s+(?:pip\s+(?:install|sync)|sync|add|venv|run|tool\s+(?:install|run)|python\s+install)\b|\b(?:python3?|py)\s+-m\s+(?:venv|virtualenv|ensurepip|pip\s+install)\b|\b(?:npm|pnpm|yarn|bun)\s+(?:i|install|ci|add|update|upgrade|dlx|create|global)\b|\b(?:npx|bunx)\b|\bbrew\s+(?:install|reinstall|upgrade|tap)\b|\b(?:apt(?:-get)?|apk|yum|dnf|pacman|zypper|gem|bundle)\s+(?:install|add)\b|\bcargo\s+(?:install|binstall)\b|\bgo\s+(?:install|get)\b|\b(?:mise|asdf|nvm|volta|pyenv|rbenv|fnm)\s+(?:install|use)\b|\brustup\s+(?:install|update|default|toolchain|target|component)\b/;
+
+export function isEnvironmentProvisioningCommand(
+  argv: readonly string[],
+): boolean {
+  if (!argv.length) return false;
+  const bin = basename(argv[0]!);
+  const positionals = argv.slice(1).filter((arg) => !arg.startsWith("-"));
+  const first = positionals[0];
+  const second = positionals[1];
+  if (JS_PACKAGE_MANAGERS.has(bin)) {
+    const { subcommand } = splitSubcommand(argv);
+    if (!subcommand) return bin === "yarn";
+    return JS_PROVISIONING_SUBCOMMANDS.has(subcommand);
+  }
+  if (bin === "npx" || bin === "bunx") {
+    const target = argv[1];
+    return !target || !localSafeCliName(target);
+  }
+  if (PYTHON_PACKAGE_TOOLS.has(bin)) {
+    return ["install", "add", "sync", "create", "inject"].includes(first ?? "");
+  }
+  if (bin === "uv") {
+    if (first === "sync" || first === "add" || first === "venv") return true;
+    if (first === "run") return true;
+    if (first === "pip") return second === "install" || second === "sync";
+    if (first === "tool") return second === "install" || second === "run";
+    if (first === "python") return second === "install";
+    return false;
+  }
+  if (bin === "pipx") return ["install", "inject", "run"].includes(first ?? "");
+  if (bin === "python" || bin === "python3" || bin === "py") {
+    const moduleIndex = argv.indexOf("-m");
+    if (moduleIndex === -1) return false;
+    const module = argv[moduleIndex + 1];
+    if (module === "venv" || module === "virtualenv" || module === "ensurepip")
+      return true;
+    return module === "pip" && argv[moduleIndex + 2] === "install";
+  }
+  if (bin === "cargo") {
+    const { subcommand } = splitSubcommand(argv);
+    return subcommand === "install" || subcommand === "binstall";
+  }
+  if (bin === "go") return first === "install" || first === "get";
+  if (bin === "rustup") {
+    if (first === "toolchain" || first === "target" || first === "component")
+      return second === "install" || second === "add";
+    return ["install", "update", "default"].includes(first ?? "");
+  }
+  if (SYSTEM_PACKAGE_MANAGERS.has(bin)) {
+    return ["install", "add", "update", "upgrade", "reinstall", "tap"].includes(
+      first ?? "",
+    );
+  }
+  if (VERSION_MANAGERS.has(bin)) {
+    return ["install", "use", "update"].includes(first ?? "");
+  }
+  return false;
+}
+
 const SAFE_CARGO_WRITE_SUBCOMMANDS = new Set([
   "check",
   "test",
@@ -1186,14 +1315,6 @@ async function isSafeWorkspaceShellCommand(
         ),
         canAccessOperand,
         !READ_ONLY_SHELL_COMMANDS.has(execTarget),
-      );
-    }
-    if (sub === "install" || sub === "i" || sub === "ci") {
-      if (!rest.includes("--ignore-scripts")) return false;
-      return allOperandsAccessible(
-        pathLikeOperands(rest),
-        canAccessOperand,
-        true,
       );
     }
     if (SAFE_PACKAGE_SUBCOMMANDS.has(sub)) {

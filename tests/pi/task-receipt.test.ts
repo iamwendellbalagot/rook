@@ -222,3 +222,37 @@ it("sets reproducedFailure only when a check fails before any edit", async () =>
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("classifies a check that could not start for a missing tool or module as blocked, not failed", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-receipt-missing-"));
+  try {
+    const cwd = await realpath(root);
+    const receipt = new TaskReceipt(cwd);
+    receipt.started("bash", "missing", { command: "pytest -q" });
+    receipt.finished("missing", true, "zsh: command not found: pytest");
+    expect(receipt.summary()).toMatchObject({
+      verificationStatus: "blocked",
+      checks: [{ label: expect.stringContaining("pytest"), status: "blocked" }],
+    });
+
+    receipt.started("bash", "missing-module", { command: "npx vitest run" });
+    receipt.finished(
+      "missing-module",
+      true,
+      "Error: Cannot find package 'vitest' imported from /repo/x.test.ts",
+    );
+    expect(receipt.summary().checks).toContainEqual(
+      expect.objectContaining({ status: "blocked" }),
+    );
+
+    receipt.started("bash", "real-failure", { command: "npm test" });
+    receipt.finished(
+      "real-failure",
+      true,
+      "AssertionError: expected 1 to equal 2",
+    );
+    expect(receipt.summary().verificationStatus).toBe("failed");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

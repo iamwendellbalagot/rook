@@ -131,7 +131,7 @@ export function createCompletionGuardExtension(
             {
               type: "custom_message",
               customType: COMPLETION_GUARD_TYPE,
-              content: `${issue}${recipeHint}\nIf verification cannot be run (for example, approval was denied or external setup is missing), record the blocker with rook_task, set status to paused, and report what could not be verified.`,
+              content: `${issue}${recipeHint}\nDo not install packages, create virtualenvs or environments, or install toolchains to make verification run unless the user asked for that. If a check cannot run because something is missing, report the missing tool or module, record the blocker with rook_task, set status to paused, and report what could not be verified.`,
               display: false,
             },
           ],
