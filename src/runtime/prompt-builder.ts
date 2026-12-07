@@ -1,4 +1,3 @@
-import type { RookToolDefinition } from "./types.js";
 import type { LoadedSkill } from "./skills-loader.js";
 
 /**
@@ -11,16 +10,11 @@ import type { LoadedSkill } from "./skills-loader.js";
  */
 export function buildBaseSystemPrompt(options: {
   cwd: string;
-  tools: readonly RookToolDefinition[];
   skills?: readonly LoadedSkill[];
   workspaceOrientation?: string;
 }): string {
-  const toolLines = options.tools.map((tool) => {
-    const snippet =
-      tool.promptSnippet || tool.description.split("\n")[0] || tool.label;
-    return `- ${tool.name}: ${snippet}`;
-  });
-
+  // Tool names, descriptions, and schemas travel in the request's `tools` field,
+  // so the prompt does not repeat them.
   const sections: string[] = [
     "You are Rook, an expert coding assistant operating inside a local repository.",
     "Be concise, accurate, and grounded in actual file contents and command output.",
@@ -28,10 +22,6 @@ export function buildBaseSystemPrompt(options: {
     "Reuse existing project facilities when they fit; do not add speculative abstractions, dependencies, or tests. Preserve correctness, security, compatibility, concurrency, cancellation, cleanup, observability, and meaningful coverage. Do not remove behavior or tests merely to reduce code.",
     `Current working directory: ${options.cwd}`,
   ];
-
-  if (toolLines.length) {
-    sections.push(`Available tools:\n${toolLines.join("\n")}`);
-  }
 
   if (options.skills?.length) {
     const skillLines = options.skills.map(

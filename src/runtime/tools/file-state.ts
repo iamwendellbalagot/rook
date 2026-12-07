@@ -12,6 +12,8 @@ export interface TrackedFileSnapshot {
  */
 export class FileReadTracker {
   private readonly snapshots = new Map<string, TrackedFileSnapshot>();
+  /** Hash of the text returned for each `read` window still present in context. */
+  private readonly windows = new Map<string, string>();
 
   record(
     resolvedPath: string,
@@ -47,8 +49,25 @@ export class FileReadTracker {
     }
   }
 
+  /**
+   * Returns true when this exact window was already returned with identical content
+   * and that output is still in context. Otherwise records it and returns false.
+   */
+  observeWindow(windowKey: string, content: string | Buffer): boolean {
+    const hash = sha256(content);
+    if (this.windows.get(windowKey) === hash) return true;
+    this.windows.set(windowKey, hash);
+    return false;
+  }
+
+  /** Forgets returned windows after compaction; edit/write staleness checks are kept. */
+  forgetReadWindows(): void {
+    this.windows.clear();
+  }
+
   clear(): void {
     this.snapshots.clear();
+    this.windows.clear();
   }
 }
 

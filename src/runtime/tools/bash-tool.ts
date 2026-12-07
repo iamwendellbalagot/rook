@@ -12,9 +12,9 @@ import {
 } from "../../policy/shell-limits.js";
 import { runHostCommand } from "../../policy/process-supervisor.js";
 
-const MAX_INLINE_OUTPUT_BYTES = 50 * 1024;
-const MAX_HEAD_LINES = 200;
-const MAX_TAIL_LINES = 800;
+const MAX_INLINE_OUTPUT_BYTES = 16 * 1024;
+const MAX_HEAD_LINES = 80;
+const MAX_TAIL_LINES = 200;
 const HEAD_BYTE_BUDGET = Math.floor(MAX_INLINE_OUTPUT_BYTES * 0.25);
 const TAIL_BYTE_BUDGET = MAX_INLINE_OUTPUT_BYTES - HEAD_BYTE_BUDGET;
 

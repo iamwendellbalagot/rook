@@ -510,6 +510,28 @@ function shortId(): string {
   return randomUUID().slice(0, 8);
 }
 
+/**
+ * Entry id where verbatim history resumes after compaction: the nearest user or
+ * assistant entry at or before `keepRecent` entries from the end. Starting on a
+ * tool result would orphan it from its tool call, which providers reject.
+ */
+export function compactionKeepBoundary(
+  branch: readonly SessionEntry[],
+  keepRecent = 4,
+): string | undefined {
+  if (branch.length <= keepRecent + 2) return undefined;
+  for (let i = branch.length - keepRecent; i >= 0; i--) {
+    const entry = branch[i];
+    if (
+      entry?.type === "message" &&
+      (entry.message.role === "user" || entry.message.role === "assistant")
+    ) {
+      return entry.id;
+    }
+  }
+  return undefined;
+}
+
 export function extractMessageText(message: RookMessage): string {
   if (typeof message.content === "string") return message.content;
   return message.content

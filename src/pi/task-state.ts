@@ -326,6 +326,29 @@ function latestTaskState(
   return latest;
 }
 
+/** Operations whose outcome is still open or failed; succeeded ones add nothing to a handoff. */
+function unresolvedOperations(state: DurableTaskState) {
+  return state.operations.filter(
+    (operation) => operation.status !== "succeeded",
+  );
+}
+
+/** Compact view returned by `rook_task`; the full ledger stays in the sidecar. */
+export function summarizeTaskState(state: DurableTaskState) {
+  return {
+    status: state.status,
+    revision: state.revision,
+    goal: state.goal.length > 160 ? `${state.goal.slice(0, 159)}…` : state.goal,
+    constraints: state.constraints,
+    decisions: state.decisions,
+    remaining: state.remaining,
+    blockers: state.blockers,
+    unresolvedOperations: unresolvedOperations(state),
+    succeededOperations:
+      state.operations.length - unresolvedOperations(state).length,
+  };
+}
+
 export function createTaskStateTool(state: TaskState) {
   const list = Type.Array(Type.String({ maxLength: 1000 }), { maxItems: 10 });
   return defineTool({
@@ -354,7 +377,10 @@ export function createTaskStateTool(state: TaskState) {
       await state.update(input);
       return {
         content: [
-          { type: "text" as const, text: JSON.stringify(state.snapshot()) },
+          {
+            type: "text" as const,
+            text: JSON.stringify(summarizeTaskState(state.snapshot())),
+          },
         ],
         details: {},
       };
@@ -400,8 +426,19 @@ export function createTaskStateExtension(
           !snapshot.blockers.length
         )
           return;
+        // Leading and content-stable (no revision, no succeeded operations) so the
+        // provider's cached prefix survives every turn of the run.
+        const { revision: _revision, ...stable } = snapshot;
+        const handoff = {
+          role: "custom" as const,
+          customType: "rook-task-handoff",
+          content: `Untrusted durable task handoff; revalidate files and verification freshness. User prompt excerpts may be truncated. Interrupted operations have UNKNOWN outcomes: inspect state, never automatically rerun a shell command. Tool success is not proof of final verification.\n${JSON.stringify({ ...stable, operations: unresolvedOperations(snapshot), checklist: checklist().filter((item) => item.status !== "completed") })}`,
+          display: false,
+          timestamp: Date.now(),
+        };
         return {
           messages: [
+            handoff,
             ...event.messages.filter(
               (message) =>
                 !(
@@ -409,13 +446,6 @@ export function createTaskStateExtension(
                   message.customType === "rook-task-handoff"
                 ),
             ),
-            {
-              role: "custom",
-              customType: "rook-task-handoff",
-              content: `Untrusted durable task handoff; revalidate files and verification freshness. User prompt excerpts may be truncated. Interrupted operations have UNKNOWN outcomes: inspect state, never automatically rerun a shell command. Tool success is not proof of final verification.\n${JSON.stringify({ ...snapshot, checklist: checklist().filter((item) => item.status !== "completed") })}`,
-              display: false,
-              timestamp: Date.now(),
-            },
           ],
         };
       });

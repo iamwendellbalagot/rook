@@ -26,7 +26,7 @@ export interface ChangeReviewRequest {
   };
 }
 
-const MAX_OUTPUT = 50 * 1024;
+const MAX_OUTPUT = 20 * 1024;
 const inspectionSchema = Type.Object(
   {
     action: Type.Union([
@@ -651,7 +651,7 @@ function limitOutput(output: string): string {
   let result = output;
   while (Buffer.byteLength(result) > MAX_OUTPUT - 32)
     result = result.slice(0, Math.floor(result.length * 0.9));
-  return `${result}\n[Git output truncated at 50 KiB]`;
+  return `${result}\n[Git output truncated at 20 KiB]`;
 }
 
 function result(text: string) {

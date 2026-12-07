@@ -37,7 +37,11 @@ import {
 } from "./types.js";
 import { ExtensionRunner } from "./extension-runner.js";
 import { PiAiRuntimeAdapter } from "./pi-ai-adapter.js";
-import { RookSessionStore, extractMessageText } from "./session-store.js";
+import {
+  RookSessionStore,
+  compactionKeepBoundary,
+  extractMessageText,
+} from "./session-store.js";
 import { AgentLoop } from "./agent-loop.js";
 import { buildBaseSystemPrompt } from "./prompt-builder.js";
 import { RookMcpManager } from "./mcp-manager.js";
@@ -552,11 +556,11 @@ export async function createRookAgentGateway(
         ...(customInstructions !== undefined ? { customInstructions } : {}),
       });
 
-      // Keep the most recent 4 entries verbatim if available
-      const branch = session.getBranch();
-      const firstKept =
-        branch.length > 6 ? branch[branch.length - 4]?.id : undefined;
+      // Keep roughly the most recent entries verbatim, starting on a safe boundary.
+      const firstKept = compactionKeepBoundary(session.getBranch());
 
+      // Compacted reads are no longer in context, so they cannot be treated as repeats.
+      fileTracker.forgetReadWindows();
       session.appendCompaction(summary, {
         ...(firstKept ? { firstKeptEntryId: firstKept } : {}),
         tokensBefore,
@@ -626,7 +630,6 @@ export async function createRookAgentGateway(
     getBaseSystemPrompt: () =>
       buildBaseSystemPrompt({
         cwd,
-        tools: getActiveToolDefinitions(),
         skills: cachedSkills,
         ...(options.workspaceOrientation && !options.isolatedEvaluation
           ? { workspaceOrientation: options.workspaceOrientation }

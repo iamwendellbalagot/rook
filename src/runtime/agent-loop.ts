@@ -18,6 +18,7 @@ import type {
 import type { ExtensionRunner } from "./extension-runner.js";
 import type { RookSessionStore } from "./session-store.js";
 import { validateToolArguments } from "./tool-validation.js";
+import { ToolOutputPruner } from "./tool-output-pruner.js";
 import type { AgentEvent } from "../pi/agent-gateway.js";
 import { TASK_CHECKLIST_TOOL_NAME } from "../pi/task-checklist.js";
 import { formatAgentError } from "../pi/errors.js";
@@ -91,6 +92,7 @@ export class AgentLoop {
   private running = false;
   private readonly steeringQueue: string[] = [];
   private readonly followUpQueue: string[] = [];
+  private readonly toolOutputPruner = new ToolOutputPruner();
 
   constructor(private readonly config: AgentLoopConfig) {}
 
@@ -239,9 +241,9 @@ export class AgentLoop {
       }
 
       const rawMessages = session.buildContextMessages();
-      const messages = await this.config.extensions.emitContext(
-        rawMessages,
-        ctx,
+      const messages = this.toolOutputPruner.apply(
+        await this.config.extensions.emitContext(rawMessages, ctx),
+        session.getSessionId(),
       );
 
       const assistantMessage = await this.streamTurnWithRetry(

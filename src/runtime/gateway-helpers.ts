@@ -8,9 +8,14 @@ import { RookSessionStore, extractMessageText } from "./session-store.js";
 import { loadSkillsFromDir, type LoadedSkill } from "./skills-loader.js";
 import type { ExtensionAPI } from "./types.js";
 
-export const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.85;
+export const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.8;
+export const MAX_AUTO_COMPACTION_TOKENS = 120_000;
 export const MIN_COMPACTION_CONTEXT_WINDOW = 16_000;
 
+/**
+ * Auto-compaction fires at the lower of `ratio × contextWindow` and an absolute
+ * ceiling: large-window models otherwise drift to 300K+ tokens before compacting.
+ */
 export function shouldCompactAtThreshold(
   tokens: number | null,
   contextWindow: number | undefined,
@@ -23,7 +28,11 @@ export function shouldCompactAtThreshold(
   ) {
     return false;
   }
-  return tokens >= Math.floor(contextWindow * ratio);
+  const limit = Math.min(
+    Math.floor(contextWindow * ratio),
+    MAX_AUTO_COMPACTION_TOKENS,
+  );
+  return tokens >= limit;
 }
 
 export function createLoopGuardExtension() {

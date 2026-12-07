@@ -420,6 +420,26 @@ export function createReadTool(
         };
       }
 
+      const windowKey = `${target}\0${startLine}\0${maxLines}`;
+      if (options.fileTracker?.observeWindow(windowKey, rawText)) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Unchanged since the earlier read of ${params.path} lines ${startLine}-${Math.min(allLines.length, startLine + maxLines - 1)} in this session; that output is already in the conversation above.`,
+            },
+          ],
+          details: {
+            path: params.path,
+            startLine,
+            endLine: Math.min(allLines.length, startLine + maxLines - 1),
+            totalLines: allLines.length,
+            truncated: false,
+            unchanged: true,
+          },
+        };
+      }
+
       const selected: string[] = [];
       let bytes = 0;
       let truncated = false;
@@ -457,6 +477,7 @@ export function createReadTool(
           endLine: lastReadLine,
           totalLines: allLines.length,
           truncated: truncated || moreLines,
+          unchanged: false,
         },
       };
     },
