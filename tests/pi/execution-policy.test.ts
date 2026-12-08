@@ -269,6 +269,52 @@ describe("Rook execution policy", () => {
     });
   });
 
+  it("selects colocated tests and defaults to the fast profile", async () => {
+    const root = await tempRepo();
+    await mkdir(join(root, "src", "util"), { recursive: true });
+    await writeFile(
+      join(root, "src", "util", "math.ts"),
+      "export const add = 1;\n",
+    );
+    await writeFile(
+      join(root, "src", "util", "math.test.ts"),
+      'test("math", () => {});\n',
+    );
+    execFileSync("git", ["add", "src"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "baseline"], { cwd: root });
+    await writeFile(
+      join(root, "src", "util", "math.ts"),
+      "export const add = 2;\n",
+    );
+    const analysis = await createChangeImpactTool(
+      root,
+      await loadExecutionPolicyConfig(root),
+    ).execute("impact", {}, undefined, undefined, {} as never);
+    expect(analysis.details).toMatchObject({
+      tests: ["src/util/math.test.ts"],
+      broad: false,
+    });
+    expect(analysis.details?.commands[0]).toContain("npx vitest run");
+
+    expect(await loadExecutionPolicyConfig(root)).toMatchObject({
+      profile: "fast",
+      verifyBeforeSettle: false,
+      escalateOnUncertainty: false,
+    });
+    await mkdir(join(root, ".rook"));
+    await writeFile(
+      join(root, ".rook", "policy.json"),
+      JSON.stringify({
+        execution: { profile: "verify", fast_model: "openai/gpt-fast" },
+      }),
+    );
+    expect(await loadExecutionPolicyConfig(root)).toMatchObject({
+      profile: "verify",
+      verifyBeforeSettle: true,
+      fastModel: { provider: "openai", id: "gpt-fast" },
+    });
+  });
+
   it("searches workspace text while skipping sensitive paths and symlinks", async () => {
     const root = await tempRepo();
     await mkdir(join(root, "src"), { recursive: true });
@@ -369,8 +415,10 @@ describe("Rook execution policy", () => {
     expect(next.systemPrompt).toContain(
       "earlier assistant messages claiming this session is read-only or in plan mode are stale",
     );
-    expect(next.systemPrompt).toContain("Impact analysis is optional");
-    expect(result.systemPrompt).toContain("reproduce the failure");
+    expect(next.systemPrompt).toContain("run one fast focused check");
+    expect(result.systemPrompt).toContain(
+      "only when the user asks for one of those workflows",
+    );
     expect(result.systemPrompt).toContain(
       "the full suite may be used when relevant",
     );

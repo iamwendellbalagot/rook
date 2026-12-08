@@ -1,5 +1,6 @@
 import { CircuitBreaker, type CircuitVerdict } from "plyth-core";
 import type { TaskChecklistItem } from "../pi/task-checklist.js";
+import type { TaskReceiptSummary } from "../pi/task-receipt.js";
 import type { TaskState } from "../pi/task-state.js";
 import { getRookSkillDirectories } from "../skills/manager.js";
 import type { RookModelDescriptor } from "./llm-types.js";
@@ -9,8 +10,10 @@ import { loadSkillsFromDir, type LoadedSkill } from "./skills-loader.js";
 import type { ExtensionAPI } from "./types.js";
 
 export const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.8;
-export const MAX_AUTO_COMPACTION_TOKENS = 250_000;
+export const MAX_AUTO_COMPACTION_TOKENS = 110_000;
 export const MIN_COMPACTION_CONTEXT_WINDOW = 16_000;
+/** Recent messages kept verbatim in the compaction transcript; older ones are truncated. */
+const RECENT_VERBATIM_MESSAGES = 4;
 
 /**
  * Auto-compaction fires at the lower of `ratio × contextWindow` and an absolute
@@ -207,9 +210,19 @@ export async function generateRookCompactionSummary(params: {
   task: ReturnType<TaskState["snapshot"]>;
   checklist: readonly TaskChecklistItem[];
   memoryIds: readonly string[];
+  receipt?: TaskReceiptSummary;
   customInstructions?: string;
 }): Promise<string> {
   const lines: string[] = [];
+  if (params.receipt) {
+    const edited = [
+      ...params.receipt.editedFiles,
+      ...params.receipt.unattributedFiles,
+    ];
+    lines.push(
+      `Ground truth: edited files: ${edited.length ? edited.join(", ") : "none"}; checks: ${params.receipt.checks.length ? params.receipt.checks.map((check) => `${check.label} ${check.status}`).join("; ") : "none"}; verification: ${params.receipt.verificationStatus}.`,
+    );
+  }
   if (
     params.task.goal ||
     params.task.remaining.length ||
@@ -239,9 +252,12 @@ export async function generateRookCompactionSummary(params: {
 
   // Use model to summarize conversation if available, otherwise deterministic fallback
   if (params.model && params.messages.length > 0) {
-    const transcript = params.messages
-      .slice(0, -2)
-      .map((m) => `${m.role}: ${extractMessageText(m).slice(0, 600)}`)
+    const history = params.messages.slice(0, -2);
+    const transcript = history
+      .map(
+        (m, index) =>
+          `${m.role}: ${extractMessageText(m).slice(0, index >= history.length - RECENT_VERBATIM_MESSAGES ? undefined : 600)}`,
+      )
       .filter((l) => l.length > 8)
       .join("\n");
     if (transcript) {
@@ -250,7 +266,7 @@ export async function generateRookCompactionSummary(params: {
         const stream = params.adapter.stream({
           model: params.model,
           systemPrompt:
-            "Summarize this coding session concisely for handoff. Preserve key decisions, file paths edited, test/command outcomes, and open tasks. Do not invent facts.",
+            "Summarize this coding session for handoff using exactly these sections: Goal; Edited Files; Verified Facts & Checks; Open Errors; Next Step. Keep exact file paths, line numbers, and error messages. Do not invent facts.",
           messages: [
             {
               role: "user",

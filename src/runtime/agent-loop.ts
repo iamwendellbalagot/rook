@@ -18,8 +18,9 @@ import type {
 import type { ExtensionRunner } from "./extension-runner.js";
 import type { RookSessionStore } from "./session-store.js";
 import { validateToolArguments } from "./tool-validation.js";
+import { resolve } from "node:path";
 import { ToolOutputPruner } from "./tool-output-pruner.js";
-import type { AgentEvent } from "../pi/agent-gateway.js";
+import type { AgentEvent, RunTelemetry } from "../pi/agent-gateway.js";
 import { TASK_CHECKLIST_TOOL_NAME } from "../pi/task-checklist.js";
 import { formatAgentError } from "../pi/errors.js";
 import {
@@ -62,7 +63,10 @@ const CONCURRENT_SAFE_TOOLS = new Set([
   "rook_inspect",
   "rook_code",
   "rook_history",
+  "rook_agent",
 ]);
+const EDIT_TOOLS = new Set(["edit", "write"]);
+const MAX_PARALLEL_SUBAGENTS = 3;
 
 export interface AgentLoopConfig {
   cwd: string;
@@ -90,6 +94,12 @@ export interface AgentLoopConfig {
 export class AgentLoop {
   private activeAbort: AbortController | undefined;
   private running = false;
+  private runTelemetry: Omit<RunTelemetry, "elapsedMs"> = {
+    turns: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    toolMs: 0,
+  };
   private readonly steeringQueue: string[] = [];
   private readonly followUpQueue: string[] = [];
   private readonly toolOutputPruner = new ToolOutputPruner();
@@ -123,6 +133,8 @@ export class AgentLoop {
     this.running = true;
     this.activeAbort = new AbortController();
     const signal = this.activeAbort.signal;
+    const startedAt = Date.now();
+    this.runTelemetry = { turns: 0, toolCalls: 0, toolErrors: 0, toolMs: 0 };
     let aborted = false;
     let outcome: "completed" | "aborted" | "error" = "completed";
 
@@ -162,7 +174,11 @@ export class AgentLoop {
       }
       this.running = false;
       this.activeAbort = undefined;
-      this.config.onEvent({ type: "run_settled", aborted });
+      this.config.onEvent({
+        type: "run_settled",
+        aborted,
+        telemetry: { ...this.runTelemetry, elapsedMs: Date.now() - startedAt },
+      });
     }
 
     return { aborted };
@@ -321,20 +337,26 @@ export class AgentLoop {
       }
 
       const turnToolResults: ToolResultEvent[] = [];
-      for (const batch of partitionToolBatches(toolCalls)) {
+      for (const batch of partitionToolBatches(toolCalls, this.config.cwd)) {
         if (signal.aborted) break;
+        const batchStartedAt = Date.now();
         const batchResults =
           batch.parallel && batch.calls.length > 1
             ? await runWithConcurrency(
                 batch.calls,
-                MAX_PARALLEL_READ_TOOLS,
+                batch.calls.some((call) => call.name === "rook_agent")
+                  ? MAX_PARALLEL_SUBAGENTS
+                  : MAX_PARALLEL_READ_TOOLS,
                 (call) => this.executeToolCall(call, toolMap, signal, ctx),
               )
             : await runSequential(batch.calls, (call) =>
                 this.executeToolCall(call, toolMap, signal, ctx),
               );
 
+        this.runTelemetry.toolMs += Date.now() - batchStartedAt;
         for (const resultEvent of batchResults) {
+          this.runTelemetry.toolCalls++;
+          if (resultEvent.isError) this.runTelemetry.toolErrors++;
           turnToolResults.push(resultEvent);
           session.appendMessage({
             role: "toolResult",
@@ -396,10 +418,12 @@ export class AgentLoop {
         for await (const chunk of stream) {
           if (chunk.type === "start") {
             started = true;
+            this.runTelemetry.turns++;
             this.config.onEvent({ type: "model_request_started" });
           } else if (chunk.type === "text_delta") {
             if (!started) {
               started = true;
+              this.runTelemetry.turns++;
               this.config.onEvent({ type: "model_request_started" });
             }
             this.config.onEvent({ type: "text_delta", text: chunk.delta });
@@ -787,22 +811,45 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function partitionToolBatches(
+interface ToolBatch {
+  parallel: boolean;
+  calls: ToolCallPart[];
+  /** Set for parallel edit batches: each edit targets a distinct path. */
+  editPaths?: Set<string>;
+}
+
+export function partitionToolBatches(
   calls: readonly ToolCallPart[],
-): { parallel: boolean; calls: ToolCallPart[] }[] {
-  const batches: { parallel: boolean; calls: ToolCallPart[] }[] = [];
+  cwd: string,
+): ToolBatch[] {
+  const batches: ToolBatch[] = [];
   for (const call of calls) {
-    const isReadSafe = CONCURRENT_SAFE_TOOLS.has(call.name);
     const last = batches.at(-1);
-    if (isReadSafe && last?.parallel) {
+    if (CONCURRENT_SAFE_TOOLS.has(call.name)) {
+      if (last?.parallel && !last.editPaths) last.calls.push(call);
+      else batches.push({ parallel: true, calls: [call] });
+      continue;
+    }
+    const path = EDIT_TOOLS.has(call.name) ? editTarget(call, cwd) : undefined;
+    if (path && last?.editPaths && !last.editPaths.has(path)) {
+      last.editPaths.add(path);
       last.calls.push(call);
-    } else if (isReadSafe) {
-      batches.push({ parallel: true, calls: [call] });
+    } else if (path) {
+      batches.push({
+        parallel: true,
+        calls: [call],
+        editPaths: new Set([path]),
+      });
     } else {
       batches.push({ parallel: false, calls: [call] });
     }
   }
   return batches;
+}
+
+function editTarget(call: ToolCallPart, cwd: string): string | undefined {
+  const path = call.arguments?.path;
+  return typeof path === "string" && path ? resolve(cwd, path) : undefined;
 }
 
 async function runSequential<T, R>(

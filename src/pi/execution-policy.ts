@@ -10,7 +10,16 @@ export interface ReviewModelConfig {
   id: string;
 }
 
+/** `fast` settles after edits without verification gating; `verify` gates settlement on checks. */
+export type ExecutionProfile = "fast" | "verify";
+
+export const PROFILE_MAX_CONTINUATIONS: Record<ExecutionProfile, number> = {
+  fast: 1,
+  verify: 2,
+};
+
 export interface ExecutionPolicyConfig {
+  profile: ExecutionProfile;
   minimizeToolCalls: boolean;
   preferSimpleSolutions: boolean;
   minimizeComments: boolean;
@@ -22,17 +31,20 @@ export interface ExecutionPolicyConfig {
   autoInterrogate: boolean;
   autoFixInterrogation: boolean;
   reviewModel?: ReviewModelConfig;
+  /** Cheaper model for explorer subagents and compaction summaries; falls back to the active model. */
+  fastModel?: ReviewModelConfig;
 }
 
 const DEFAULT_CONFIG: ExecutionPolicyConfig = {
+  profile: "fast",
   minimizeToolCalls: true,
   preferSimpleSolutions: true,
   minimizeComments: true,
   allowUnrelatedRefactors: false,
   testingStrategy: "focused",
   runFullSuiteByDefault: false,
-  escalateOnUncertainty: true,
-  verifyBeforeSettle: true,
+  escalateOnUncertainty: false,
+  verifyBeforeSettle: false,
   autoInterrogate: true,
   autoFixInterrogation: true,
 };
@@ -58,7 +70,9 @@ export async function loadExecutionPolicyConfig(
   const execution = object(value.execution);
   const quality = object(value.code_quality);
   const testing = object(value.testing);
+  const profile = executionProfileOption(execution.profile);
   return {
+    profile,
     minimizeToolCalls: booleanOption(
       execution,
       "minimize_tool_calls",
@@ -100,7 +114,7 @@ export async function loadExecutionPolicyConfig(
     verifyBeforeSettle: booleanOption(
       testing,
       "verify_before_settle",
-      DEFAULT_CONFIG.verifyBeforeSettle,
+      profile === "verify",
     ),
     autoInterrogate: booleanOption(
       testing,
@@ -115,10 +129,27 @@ export async function loadExecutionPolicyConfig(
     ...(testing.review_model !== undefined
       ? { reviewModel: parseReviewModel(testing.review_model) }
       : {}),
+    ...(execution.fast_model !== undefined
+      ? {
+          fastModel: parseReviewModel(
+            execution.fast_model,
+            "execution.fast_model",
+          ),
+        }
+      : {}),
   };
 }
 
-function parseReviewModel(value: unknown): ReviewModelConfig {
+function executionProfileOption(value: unknown): ExecutionProfile {
+  if (value === undefined) return DEFAULT_CONFIG.profile;
+  if (value === "fast" || value === "verify") return value;
+  return invalid("execution.profile must be fast or verify.");
+}
+
+function parseReviewModel(
+  value: unknown,
+  key = "testing.review_model",
+): ReviewModelConfig {
   if (typeof value === "string") {
     const slash = value.indexOf("/");
     if (slash > 0 && slash < value.length - 1) {
@@ -128,7 +159,7 @@ function parseReviewModel(value: unknown): ReviewModelConfig {
       };
     }
     throw new Error(
-      'Policy option testing.review_model must be "provider/id" or { provider, id }.',
+      `Policy option ${key} must be "provider/id" or { provider, id }.`,
     );
   }
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -143,7 +174,7 @@ function parseReviewModel(value: unknown): ReviewModelConfig {
     }
   }
   throw new Error(
-    'Policy option testing.review_model must be "provider/id" or { provider, id }.',
+    `Policy option ${key} must be "provider/id" or { provider, id }.`,
   );
 }
 
@@ -157,12 +188,12 @@ const QUALITY_GUIDANCE = (
   return `
 Rook engineering policy:
 - Build-mode shell commands run on the host with the user's filesystem, process, and network authority; never claim shell commands are sandboxed.
-- For non-trivial bug fixes, features, refactors, or investigations, call \`rook_playbook\` (${playbookNames}) before editing so its ordered steps seed \`rook_todo\` (skip for trivial 1-line edits or simple questions).
+- Call \`rook_playbook\` (${playbookNames}) only when the user asks for one of those workflows or the task spans several phases; otherwise skip it and edit directly.
 - Never install packages, create virtualenvs or other environments, or install language toolchains or system tools to run a check unless the user explicitly asked. If a check cannot run because a tool, module, or environment is missing, finish the requested reads and edits, then report which check could not run and what was missing.
 - Read and search only files directly needed for the task; preserve pre-existing user changes; skip \`rook_todo\` for one-step requests unless seeded by a playbook, keeping one item updated as each phase completes; skip exploratory \`ls\`/\`find\` sweeps, or re-reading unchanged files (including \`AGENTS.md\`/\`CLAUDE.md\` already loaded in context) and clean \`rook_inspect\` status.
 - Prefer local workspace reads, lockfiles, or one focused offline/locked CLI check over network fetches (\`curl\`, \`wget\`) or inline scripts (\`python3 -c\`, \`node -e\`) that trigger shell approvals.
-- Fix root causes, not symptoms; reproduce the failure with an existing check when practical before editing; test behavior (not implementation details) and never weaken existing assertions to force a pass. Follow existing patterns; ${config.preferSimpleSolutions ? "prefer the smallest clear solution" : "choose a clear maintainable solution"}, avoid ${config.allowUnrelatedRefactors ? "unnecessary" : "unrelated"} refactors, speculative abstractions, ${config.minimizeComments ? "redundant comments" : "unhelpful comments"}, and extra dependencies.
-- After editing, inspect the diff and ${config.testingStrategy === "change-impact" ? "prefer rook_impact to select focused tests" : "run relevant focused tests directly; use rook_impact for shared code or uncertain dependencies"}. Impact analysis is optional. Expand coverage when shared contracts or broad dependents justify it${config.escalateOnUncertainty ? " or impact is uncertain" : ""}; ${config.runFullSuiteByDefault ? "the full suite may be used when relevant." : "do not default to the full suite."}
+- Fix root causes, not symptoms; test behavior (not implementation details) and never weaken existing assertions to force a pass. Follow existing patterns; ${config.preferSimpleSolutions ? "prefer the smallest clear solution" : "choose a clear maintainable solution"}, avoid ${config.allowUnrelatedRefactors ? "unnecessary" : "unrelated"} refactors, speculative abstractions, ${config.minimizeComments ? "redundant comments" : "unhelpful comments"}, and extra dependencies.
+- After final edits, inspect the diff and run one fast focused check (typecheck or the single most relevant test) when applicable${config.testingStrategy === "change-impact" ? "; prefer rook_impact to pick it" : ""}. Expand coverage when shared contracts or broad dependents justify it${config.escalateOnUncertainty ? " or impact is uncertain" : ""}; ${config.runFullSuiteByDefault ? "the full suite may be used when relevant." : "do not default to the full suite."}
 - Pause safely & pick up cleanly: before stopping paused or blocked, record \`constraints\`, \`decisions\`, \`remaining\`, and \`blockers\` with \`rook_task\` and set status to \`paused\`. When picking up a prior or interrupted task, check \`rook_inspect\` status/diff before trusting saved assumptions.
 - ${config.minimizeToolCalls ? "Reuse unchanged reads/checks where practical, but rerun verification after final edits or external changes." : "Reuse completed reads and checks where practical."} Report checks actually run, failures, and missing verification honestly.
 `;

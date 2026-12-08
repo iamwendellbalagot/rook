@@ -35,15 +35,21 @@ export function createChangeImpactTool(
       const ecosystem = await detectEcosystem(cwd);
       let commands: string[];
       if (ecosystem === "rust") {
-        commands =
-          broad || !tests.length
-            ? ["cargo test", "cargo check"]
-            : [`cargo test ${tests.map(quoteShell).join(" ")}`, "cargo check"];
+        commands = broad
+          ? ["cargo test", "cargo check"]
+          : tests.length
+            ? [`cargo test ${tests.map(quoteShell).join(" ")}`, "cargo check"]
+            : sourceFiles.length
+              ? ["cargo check"]
+              : [];
       } else if (ecosystem === "go") {
-        commands =
-          broad || !tests.length
-            ? ["go test ./..."]
-            : [`go test ${tests.map(quoteShell).join(" ")}`];
+        commands = broad
+          ? ["go test ./..."]
+          : tests.length
+            ? [`go test ${tests.map(quoteShell).join(" ")}`]
+            : sourceFiles.length
+              ? ["go vet ./..."]
+              : [];
       } else if (ecosystem === "python") {
         commands =
           broad || !tests.length
@@ -116,8 +122,10 @@ async function findRelatedTests(
   cwd: string,
   affected: string[],
 ): Promise<string[]> {
-  const testRoot = join(cwd, "tests");
-  const existing = await listFiles(testRoot).catch(() => []);
+  const existing = [
+    ...(await listFiles(join(cwd, "tests")).catch(() => [])),
+    ...(await listFiles(join(cwd, "src")).catch(() => [])),
+  ];
   const candidates = new Set<string>();
   const stems = new Set(
     affected.map((path) =>

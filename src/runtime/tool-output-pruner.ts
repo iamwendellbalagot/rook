@@ -7,16 +7,16 @@ import type { RookMessage, ToolResultMessage } from "./llm-types.js";
 const PRUNABLE_TOOLS = new Set(["bash", "rook_inspect", "rook_search"]);
 const MIN_PRUNABLE_CHARS = 2_000;
 const KEEP_RECENT_ASSISTANT_TURNS = 6;
-const PRUNE_WATERMARK_TOKENS = 60_000;
+/** Matches the auto-compaction ceiling: pruning rewrites history, so it waits for a compaction boundary. */
+const PRUNE_WATERMARK_TOKENS = 110_000;
 const PRUNE_STEP_TOKENS = 40_000;
 
 /**
  * Replaces stale, bulky tool output with a one-line stub in the outgoing request.
  *
- * Pruning runs in batches: once past the watermark, then again after each step of
- * growth. Each batch rewrites earlier history and so invalidates the provider's
- * cached prefix from its earliest pruned result, so frequent single-result pruning
- * would cost more than it saves. The session log itself is never modified.
+ * Each batch rewrites earlier history and invalidates the provider's cached prefix
+ * from its earliest pruned result, so pruning starts only near the compaction
+ * ceiling; ordinary runs keep a stable prefix. The session log itself is never modified.
  */
 export class ToolOutputPruner {
   private readonly pruned = new Set<string>();

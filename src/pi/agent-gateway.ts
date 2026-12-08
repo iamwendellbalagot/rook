@@ -61,7 +61,7 @@ export type AgentEvent =
       summary?: string;
       error?: string;
     }
-  | { type: "run_settled"; aborted: boolean }
+  | { type: "run_settled"; aborted: boolean; telemetry?: RunTelemetry }
   | { type: "task_receipt"; text: string; summary?: TaskReceiptSummary }
   | { type: "interrogation_started"; scopeLabel: string; attempt: number }
   | {
@@ -279,6 +279,15 @@ export interface McpCommandHost {
   notify(loginId: string, event: ProviderAuthEvent): void;
 }
 
+/** Per-run harness efficiency counters attached to `run_settled`. */
+export interface RunTelemetry {
+  turns: number;
+  toolCalls: number;
+  toolErrors: number;
+  toolMs: number;
+  elapsedMs: number;
+}
+
 export interface AgentGateway {
   isRunning(): boolean;
   send(prompt: string, disposition?: PromptDisposition): Promise<void>;
@@ -313,6 +322,8 @@ export interface AgentGateway {
   setAutoApprove?(enabled: boolean): void;
   getAutoApprove?(): boolean;
   inspectGitChanges(): Promise<string>;
+  getExecutionProfile?(): "fast" | "verify";
+  setExecutionProfile?(profile: "fast" | "verify"): void;
   getAutoInterrogate?(): { enabled: boolean; autoFix: boolean };
   setAutoInterrogate?(enabled: boolean, autoFix?: boolean): void;
   interrogateChanges?(options?: {

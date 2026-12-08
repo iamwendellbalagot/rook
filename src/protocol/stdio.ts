@@ -970,6 +970,16 @@ export async function runStdioProtocol(
           );
           return;
         }
+        case "execution/profile": {
+          const current = requireReady();
+          if (params.profile !== undefined) {
+            if (params.profile !== "fast" && params.profile !== "verify")
+              throw new RpcError(-32602, "profile must be fast or verify.");
+            current.setExecutionProfile?.(params.profile);
+          }
+          respond(id, { profile: current.getExecutionProfile?.() ?? "fast" });
+          return;
+        }
         case "permissions/revoke": {
           const current = requireSession();
           if (typeof params.id !== "string")

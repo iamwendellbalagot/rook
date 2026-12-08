@@ -274,6 +274,7 @@ function applyHunk(
   oldText: string,
   newText: string,
   displayPath: string,
+  replaceAll = false,
 ): string {
   if (!oldText) {
     throw new Error(
@@ -288,6 +289,9 @@ function applyHunk(
 
   // 1. Exact match
   const exactOffsets = findExactMatchOffsets(content, oldText);
+  if (replaceAll && exactOffsets.length > 0) {
+    return content.split(oldText).join(newText);
+  }
   if (exactOffsets.length === 1) {
     const idx = exactOffsets[0]!;
     return (
@@ -522,6 +526,12 @@ export function createEditTool(
           },
         ),
       ),
+      replaceAll: Type.Optional(
+        Type.Boolean({
+          description:
+            "Replace every exact occurrence of each oldText (for renames) instead of requiring a unique match.",
+        }),
+      ),
     }),
     execute: async (_id, params) => {
       const hunks =
@@ -542,7 +552,13 @@ export function createEditTool(
 
       let working = original;
       for (const hunk of hunks) {
-        working = applyHunk(working, hunk.oldText, hunk.newText, params.path);
+        working = applyHunk(
+          working,
+          hunk.oldText,
+          hunk.newText,
+          params.path,
+          params.replaceAll === true,
+        );
       }
 
       if (working === original) {

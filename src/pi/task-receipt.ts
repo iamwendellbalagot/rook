@@ -1,9 +1,10 @@
-import { relative, resolve, sep } from "node:path";
+import { extname, relative, resolve, sep } from "node:path";
 import {
   captureReceiptWorkspace,
   isReceiptPath,
 } from "./plan-inspection-tool.js";
 import { scanShell } from "../policy/shell-scanner.js";
+import { CHECK_PREFIX } from "../runtime/check-command.js";
 
 const MAX_ROWS = 12;
 
@@ -30,8 +31,22 @@ export interface TaskReceiptSummary {
   partial: boolean;
   incompleteNotice?: string;
 }
-const CHECK_PREFIX =
-  /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test(?::[\w:-]{1,32})?|check|typecheck|lint|build)|(?:npx\s+)?(?:vitest|jest|mocha|pytest|tsc|eslint)|(?:go|cargo)\s+test|node\s+--test|python(?:3)?\s+-m\s+pytest)(?=\s|$)/;
+/** Edits to these extensions do not require a verification check. */
+const NON_CODE_EXTENSIONS = new Set([
+  ".md",
+  ".mdx",
+  ".txt",
+  ".rst",
+  ".adoc",
+  ".css",
+  ".scss",
+  ".less",
+  ".svg",
+  ".png",
+  ".jpg",
+  ".gif",
+  ".webp",
+]);
 /** Failure output from a check that could not start because its tool or environment is missing. */
 const MISSING_ENVIRONMENT_OUTPUT =
   /command not found|is not recognized as an internal or external command|spawn \S+ ENOENT|Executable not found|\bsh: \S+: not found|No module named |ERR_MODULE_NOT_FOUND|Cannot find (?:package|module) ['"](?![./])[^'"]+['"]/i;
@@ -40,21 +55,9 @@ export function isMissingEnvironmentOutput(output: string): boolean {
   return MISSING_ENVIRONMENT_OUTPUT.test(output);
 }
 
-const READ_ONLY_TOOLS = new Set([
-  "read",
-  "ls",
-  "find",
-  "rook_inspect",
-  "rook_search",
-  "rook_map",
-  "rook_code",
-  "rook_impact",
-]);
-
 type Check = {
   label: string;
   status: "blocked" | "started" | "passed" | "failed or incomplete";
-  revision: number;
   hadPriorEdit: boolean;
   sandboxUnavailable: boolean;
   fingerprint?: string;
@@ -65,13 +68,16 @@ export class TaskReceipt {
   private readonly edits = new Set<string>();
   private readonly pendingEdits = new Map<string, string | undefined>();
   private readonly checks = new Map<string, Check>();
-  private revision = 0;
   private reproducedFailureObserved = false;
   private partial = false;
   private notice?: string;
   outcome: "finished" | "failed" | "cancelled" = "finished";
 
-  constructor(private readonly cwd: string) {
+  /** `recipeCommands` are project verification commands from .laplace/recipes.toml. */
+  constructor(
+    private readonly cwd: string,
+    private readonly recipeCommands: readonly string[] = [],
+  ) {
     this.start = snapshot(cwd);
   }
 
@@ -105,7 +111,6 @@ export class TaskReceipt {
     const input =
       args && typeof args === "object" ? (args as Record<string, unknown>) : {};
     if (tool === "edit" || tool === "write") {
-      this.revision++;
       const path =
         typeof input.path === "string"
           ? relative(this.cwd, resolve(this.cwd, input.path))
@@ -114,12 +119,7 @@ export class TaskReceipt {
           : "";
       this.pendingEdits.set(id, isReceiptPath(path) ? path : undefined);
     } else if (tool === "bash") {
-      // Bash may change files even when it looks like a verification command.
-      this.revision++;
       this.recordCheck(id, input.command, "started");
-    } else if (!READ_ONLY_TOOLS.has(tool)) {
-      // External/unknown tools do not have a filesystem attribution contract.
-      this.revision++;
     }
   }
 
@@ -206,7 +206,6 @@ export class TaskReceipt {
           break;
         case "passed":
           status =
-            check.revision === this.revision &&
             check.fingerprint !== undefined &&
             check.fingerprint === endFingerprint
               ? "passed"
@@ -217,7 +216,7 @@ export class TaskReceipt {
     }
     const checks = [...latestByLabel.values()];
 
-    const hasEdits = editedFiles.length > 0 || unattributedFiles.length > 0;
+    const hasEdits = [...editedFiles, ...unattributedFiles].some(isCodePath);
     const hasFailed = checks.some(
       (check) => check.status === "failed" || check.status === "incomplete",
     );
@@ -322,7 +321,6 @@ export class TaskReceipt {
         case "passed":
           hasPass = true;
           status =
-            check.revision === this.revision &&
             check.fingerprint !== undefined &&
             check.fingerprint === fingerprint(end)
               ? "Passed when run"
@@ -353,7 +351,12 @@ export class TaskReceipt {
       scan.complete && scan.commands.length > 0 ? scan.commands : [trimmed];
     for (const sub of subcommands) {
       const subTrimmed = sub.trim();
-      const prefix = CHECK_PREFIX.exec(subTrimmed)?.[0];
+      const prefix =
+        CHECK_PREFIX.exec(subTrimmed)?.[0] ??
+        this.recipeCommands.find(
+          (recipe) =>
+            subTrimmed === recipe || subTrimmed.startsWith(`${recipe} `),
+        );
       if (!prefix) continue;
       if (this.checks.size >= MAX_ROWS) {
         this.checks.delete(this.checks.keys().next().value!);
@@ -366,12 +369,15 @@ export class TaskReceipt {
       this.checks.set(key, {
         label: label + (prefix.length < subTrimmed.length ? " …" : ""),
         status,
-        revision: this.revision,
         hadPriorEdit: this.edits.size > 0,
         sandboxUnavailable,
       });
     }
   }
+}
+
+function isCodePath(path: string): boolean {
+  return !NON_CODE_EXTENSIONS.has(extname(path).toLowerCase());
 }
 
 function fingerprint(value: ReturnType<typeof snapshot>): string | undefined {

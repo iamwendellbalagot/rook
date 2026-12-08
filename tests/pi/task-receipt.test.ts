@@ -174,6 +174,57 @@ it("computes structured TaskReceiptSummary states accurately across edits, failu
   }
 });
 
+it("keeps sequential checks fresh and ignores docs-only edits", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rook-receipt-fresh-"));
+  try {
+    const cwd = await realpath(root);
+    const file = (name: string) => join(cwd, name);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd, stdio: "ignore" });
+    git("init");
+    await writeFile(file("app.ts"), "export const a = 1;\n");
+    await writeFile(file("notes.md"), "notes\n");
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-m",
+      "Initial",
+    );
+
+    const docs = new TaskReceipt(cwd, ["make verify"]);
+    docs.started("edit", "e0", { path: file("notes.md") });
+    await writeFile(file("notes.md"), "changed notes\n");
+    docs.finished("e0", false);
+    expect(docs.summary().verificationStatus).toBe("no_edits");
+
+    const receipt = new TaskReceipt(cwd, ["make verify"]);
+    receipt.started("edit", "e1", { path: file("app.ts") });
+    await writeFile(file("app.ts"), "export const a = 2;\n");
+    receipt.finished("e1", false);
+    receipt.started("bash", "c1", { command: "cargo clippy" });
+    receipt.finished("c1", false);
+    receipt.started("bash", "c2", { command: "git diff --stat" });
+    receipt.finished("c2", false);
+    receipt.started("bash", "c3", { command: "make verify" });
+    receipt.finished("c3", false);
+    expect(receipt.summary()).toMatchObject({
+      verificationStatus: "verified",
+      checks: [
+        { label: "cargo clippy", status: "passed" },
+        { label: "make verify", status: "passed" },
+      ],
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("sets reproducedFailure only when a check fails before any edit", async () => {
   const root = await mkdtemp(join(tmpdir(), "rook-receipt-repro-"));
   try {

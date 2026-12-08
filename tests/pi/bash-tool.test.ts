@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createNativeBashTool as createRookBashTool } from "../../src/runtime/tools/bash-tool.js";
+import { isCheckCommand } from "../../src/runtime/check-command.js";
 import { shellTimeout } from "../../src/policy/shell-limits.js";
 import {
   createSandboxCommand,
@@ -159,6 +160,14 @@ describe("Rook's Pi bash tool", () => {
       if (details?.fullOutputPath)
         await rm(details.fullOutputPath, { force: true });
     }
+  });
+
+  it("recognizes verification commands but not inspection commands", () => {
+    expect(
+      isCheckCommand("cd app && pnpm test -- src/a.test.ts 2>&1 | tail"),
+    ).toBe(true);
+    expect(isCheckCommand("cargo clippy --all-targets")).toBe(true);
+    expect(isCheckCommand("git diff --stat")).toBe(false);
   });
 
   it("preserves both head and tail lines when truncating multi-line output", async () => {

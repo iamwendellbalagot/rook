@@ -1,6 +1,31 @@
 # Work Handoff Status
 
-## Current handoff — Token economy for long Build sessions (2026-12-07)
+## Current handoff — Harness overhaul: verification thrash, cache, tools, telemetry (2026-12-09)
+
+- **Verification freshness (`src/pi/task-receipt.ts`):** A passing check is judged only by the workspace fingerprint at finish versus settle. Non-mutating `bash` commands no longer mark earlier passing checks `stale`. Edits to docs-only files (`.md`, `.txt`, `.rst`, `.adoc`, `.css`, `.scss`, `.less`, images) do not count as code edits, so they no longer trigger verification nudges.
+- **Recognized checks (`src/runtime/check-command.ts`, shared by the receipt and bash tool):** adds `cargo check|clippy|build|vet`, `go vet|check|build`, `pnpm|npm|yarn|bun exec vitest|tsc|jest|eslint`, `npx ruff|mypy|prettier --check`, `bun test`, and `format|fmt` scripts. Commands from `.laplace/recipes.toml` are also recognized (passed to `TaskReceipt`).
+- **Execution profiles (`src/pi/execution-policy.ts`, `src/runtime/rook-agent-gateway.ts`, `src/protocol/stdio.ts`):** `execution.profile` = `fast` (default) or `verify`. `fast` sets `verifyBeforeSettle` to false and allows 1 completion continuation. `verify` sets it to true and allows 2. An explicit `testing.verify_before_settle` in `.rook/policy.json` still wins at load time. Runtime switch: RPC `execution/profile` (`{ profile }`, returns `{ profile }`).
+- **Guard wiring (`src/pi/completion-guard.ts`):** `verifyBeforeSettle` is now actually wired through `getVerifyBeforeSettle` / `getMaxContinuations` getters. The previous code never passed it.
+- **Less ceremony and thrash:** `rook_playbook` is suggested only when a named workflow is requested or the task spans phases. The pre-edit reproduction instruction is gone, and the post-edit guidance asks for one focused check. `escalateOnUncertainty` now defaults to false. `rook_impact` also scans colocated `src/**/*.test.*` files, and for Rust/Go with no matching test it recommends `cargo check` / `go vet ./...` instead of the full suite.
+- **Prompt cache and pruning:** `ToolOutputPruner` now starts at 110K estimated tokens (was 60K), so ordinary runs do not rewrite history mid-run. Pruning now happens around compaction.
+- **Passing check output (`src/runtime/tools/bash-tool.ts`):** exit 0 + recognized check command + output over 2 KiB → the model gets the last 35 lines (capped at 2000 chars) plus the line count and the full log path. Failing and ordinary commands keep the 16 KiB head+tail output.
+- **Compaction (`src/runtime/gateway-helpers.ts`, `rook-agent-gateway.ts`):** the auto-compaction ceiling is `110_000` tokens (was 250K). A one-shot per-prompt flag is replaced by a 10-provider-request cooldown, so long runs can compact again. The summarizer keeps the last 4 messages verbatim (older ones are still truncated to 600 chars), adds deterministic `Ground truth` lines from the active receipt (edited files, check statuses), and requests the sections `Goal; Edited Files; Verified Facts & Checks; Open Errors; Next Step`. It uses `execution.fast_model` when set.
+- **Tools and edits:** `BUILD_TOOLS` drops `ls`, `rook_map`, `rook_history`, and `rook_job` (17 → 13). `rook_task`, `rook_impact`, and `rook_playbook` stay because the completion guard and prompts reference them. `edit` gains `replaceAll` for exact-match renames, and fuzzy matching is unchanged.
+- **Parallel batches (`src/runtime/agent-loop.ts`):** `partitionToolBatches` (now exported and cwd-aware) runs path-disjoint `edit`/`write` calls concurrently. Same-path edits and `bash` stay serialized. `rook_agent` joins the concurrent-safe set with a cap of 3.
+- **Subagents (`src/runtime/rook-agent-gateway.ts`):** `rook_agent` propagates the parent `AbortSignal` (cancels the child), enforces a 120 s timeout and `maxProviderRequests: 12` (what its description already promised), and passes the parent's `workspaceOrientation` and `codebaseIndex`. `explorer` profiles use `execution.fast_model` when configured.
+- **Telemetry:** `run_settled` carries `telemetry: { turns, toolCalls, toolErrors, toolMs, elapsedMs }` (`src/pi/agent-gateway.ts`, `src/runtime/agent-loop.ts`). Laplace shows `N turns` and `N tool err` in the Dock stats line.
+- **Staging:** `pnpm stage:rook -- --local-rook ../rook` was run in Laplace after these changes.
+- **Deliberately not changed:**
+  - `rook-task-handoff` stays at index 0. It is injected once after a compaction or resume and cleared at settle, so it only causes one cache miss per boundary. Moving it would break the existing contract test.
+  - The mode/system prompt is constant within a run, so no tail-annotation refactor was needed.
+  - Policy-file `auto_interrogate` / `auto_fix_interrogation` defaults stay `true`. The gateway never reads them; Laplace controls the flags through `setAutoInterrogate`.
+  - The Dock `/interrogate` 4-request cap was not added. It would constrain review quality without a benchmark to show the effect.
+  - No new eval suite. `evals/coding`, `src/eval/coding-evaluation.ts`, and `scripts/coding-eval.ts` already exist and should get the new tasks, since live runs spend provider tokens.
+  - Rust inline `#[cfg(test)]` test filters are not in `rook_impact`.
+  - Laplace UI for `fast_model` is not built (policy file only).
+- **Validation:** `npm run typecheck`, `npm run build` (via stage), Prettier on every changed file, and Vitest on `tests/pi`, `tests/runtime`, `tests/protocol/stdio.test.ts`, `tests/integration/pi-sdk.test.ts`, and `tests/policy/tool-policy.test.ts` (32 files, 155 passed, 3 skipped). New tests: receipt freshness and docs-only edits, `replaceAll`, batch partitioning (`tests/runtime/tool-batches.test.ts`), colocated impact plus fast/verify policy parsing, and bash check recognition.
+
+## Previous handoff — Token economy for long Build sessions (2026-12-07)
 
 - **Bounded tool output:** inline `bash` output is capped at 16 KiB (80 head + 200 tail lines, full output still spilled to a log file); `rook_inspect` git output is capped at 20 KiB. Before, these were 50 KiB and 1,000 lines.
 - **Stale output pruning (`src/runtime/tool-output-pruner.ts`):** outgoing requests replace old `bash`, `rook_inspect`, and `rook_search` results over 2,000 chars with a one-line stub. Pruning starts past 60K estimated tokens and repeats in 40K steps, because every batch rewrites history and invalidates the cached prefix from its earliest pruned result. The six most recent assistant turns are never pruned, and `read` is excluded. The session log is not modified.

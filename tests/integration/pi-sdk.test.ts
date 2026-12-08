@@ -232,7 +232,10 @@ describe("Native Rook runtime integration", () => {
         (e) => e.type === "message_complete" && e.text === "Read hello world!",
       ),
     ).toBe(true);
-    expect(events.at(-1)).toEqual({ type: "run_settled", aborted: false });
+    expect(events.at(-1)).toMatchObject({
+      type: "run_settled",
+      aborted: false,
+    });
   });
 
   it("discovers Rook-scoped skills via native skills-loader", async () => {

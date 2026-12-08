@@ -16,7 +16,8 @@ export interface CompletionGuardOptions {
   getChecklist: () => TaskChecklistItem[];
   getTask: () => DurableTaskState;
   getReceipt?: () => TaskReceipt | undefined;
-  verifyBeforeSettle?: boolean;
+  getVerifyBeforeSettle?: () => boolean;
+  getMaxContinuations?: () => number;
   getRecipeHints?: () => readonly ProjectRecipeHint[];
   onIncomplete: (notice: string) => void;
 }
@@ -58,9 +59,11 @@ export function createCompletionGuardExtension(
         ];
         const stalled =
           continuations > 0 && toolStarts === toolStartsAtLastNudge;
+        const maxContinuations =
+          options.getMaxContinuations?.() ?? MAX_CONTINUATIONS;
 
         if (remaining.length) {
-          if (continuations >= MAX_CONTINUATIONS || stalled) {
+          if (continuations >= maxContinuations || stalled) {
             options.onIncomplete(
               `Stopped with unfinished items: ${remaining.join("; ")}`,
             );
@@ -81,7 +84,7 @@ export function createCompletionGuardExtension(
           };
         }
 
-        if (options.verifyBeforeSettle === false) return;
+        if (options.getVerifyBeforeSettle?.() === false) return;
         const summary = options.getReceipt?.()?.summary();
         if (
           !summary ||
@@ -105,7 +108,7 @@ export function createCompletionGuardExtension(
               ? `Stopped with stale checks after later edits (${edited || "workspace modified"})`
               : `Stopped with unverified workspace edits (${edited || "workspace modified"})`;
 
-        if (continuations >= MAX_CONTINUATIONS || stalled) {
+        if (continuations >= maxContinuations || stalled) {
           options.onIncomplete(incompleteReason);
           return;
         }

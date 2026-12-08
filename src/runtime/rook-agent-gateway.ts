@@ -82,6 +82,8 @@ import { createChangeImpactTool } from "../pi/change-impact.js";
 import {
   createExecutionPolicyExtension,
   loadExecutionPolicyConfig,
+  PROFILE_MAX_CONTINUATIONS,
+  type ExecutionProfile,
 } from "../pi/execution-policy.js";
 import {
   changedRepoFiles,
@@ -142,7 +144,6 @@ import type { PilotRunGuard } from "../eval/pilot-run-guard.js";
 
 export { createLoopGuardExtension, shouldCompactAtThreshold };
 
-const AVAILABLE_TOOLS = ["read", "find", "ls", "edit", "write", "bash"];
 const PLAN_TOOLS = [
   "read",
   "find",
@@ -157,20 +158,26 @@ const PLAN_TOOLS = [
   PLAYBOOK_TOOL_NAME,
   TASK_CHECKLIST_TOOL_NAME,
 ];
+/** Build-mode tools; `ls`, `rook_map`, `rook_history`, and `rook_job` are redundant here (see <workspace_orientation>, `find`, and `rook_search`). */
 export const BUILD_TOOLS = [
-  ...AVAILABLE_TOOLS,
+  "read",
+  "find",
+  "edit",
+  "write",
+  "bash",
   "rook_inspect",
   "rook_search",
-  "rook_map",
   "rook_code",
   "rook_impact",
   "rook_task",
-  "rook_history",
-  "rook_job",
   "rook_agent",
   PLAYBOOK_TOOL_NAME,
   TASK_CHECKLIST_TOOL_NAME,
 ];
+
+/** Subagent limits advertised by `rook_agent`'s description. */
+const SUBAGENT_MAX_PROVIDER_REQUESTS = 12;
+const SUBAGENT_TIMEOUT_MS = 120_000;
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = [
   "off",
@@ -276,6 +283,14 @@ export async function createRookAgentGateway(
 
   // Policy, recipes, task state, background jobs
   const policyConfig = await loadExecutionPolicyConfig(cwd);
+  let executionProfile: ExecutionProfile = policyConfig.profile;
+  let verifyBeforeSettle = policyConfig.verifyBeforeSettle;
+  const fastModel = policyConfig.fastModel
+    ? adapter.getModel(
+        policyConfig.fastModel.provider,
+        policyConfig.fastModel.id,
+      )
+    : undefined;
   const recipes = await loadProjectRecipes(cwd);
   const policy = new ToolPolicy(cwd);
   let autoApprove = options.autoApprove ?? false;
@@ -327,6 +342,7 @@ export async function createRookAgentGateway(
   const runSubagentInternal = async (
     name: string,
     task: string,
+    parentSignal?: AbortSignal,
   ): Promise<string> => {
     const profile = subagents.find((s) => s.name === name);
     if (!profile) {
@@ -342,12 +358,21 @@ export async function createRookAgentGateway(
         ephemeralSession: true,
         mcpAccess: false,
         readOnlyTools: profile.tools,
+        maxProviderRequests: SUBAGENT_MAX_PROVIDER_REQUESTS,
+        ...(options.workspaceOrientation
+          ? { workspaceOrientation: options.workspaceOrientation }
+          : {}),
+        ...(options.codebaseIndex
+          ? { codebaseIndex: options.codebaseIndex }
+          : {}),
       });
-      if (activeModel) {
+      const subModel =
+        profile.name === "explorer" && fastModel ? fastModel : activeModel;
+      if (subModel) {
         await subGateway.selectModel({
-          provider: activeModel.provider,
-          id: activeModel.id,
-          name: activeModel.name,
+          provider: subModel.provider,
+          id: subModel.id,
+          name: subModel.name,
         });
       }
       let output = "";
@@ -356,6 +381,16 @@ export async function createRookAgentGateway(
           output = event.text;
         }
       });
+      const stop = AbortSignal.any(
+        parentSignal
+          ? [parentSignal, AbortSignal.timeout(SUBAGENT_TIMEOUT_MS)]
+          : [AbortSignal.timeout(SUBAGENT_TIMEOUT_MS)],
+      );
+      stop.addEventListener("abort", () => void subGateway?.cancel(), {
+        once: true,
+      });
+      if (stop.aborted)
+        throw new Error("Subagent cancelled before it started.");
       await subGateway.send(buildSubagentPrompt(profile, task));
       emit({
         type: "subagent_finished",
@@ -392,8 +427,12 @@ export async function createRookAgentGateway(
         description: "Focused read-only task for the subagent.",
       }),
     }),
-    execute: async (_id, params) => {
-      const result = await runSubagentInternal(params.agent, params.task);
+    execute: async (_id, params, signal) => {
+      const result = await runSubagentInternal(
+        params.agent,
+        params.task,
+        signal,
+      );
       return { content: [{ type: "text", text: result }] };
     },
   });
@@ -496,6 +535,8 @@ export async function createRookAgentGateway(
       getChecklist: () => checklist,
       getTask: () => taskState.snapshot(),
       getReceipt: () => activeReceipt,
+      getVerifyBeforeSettle: () => verifyBeforeSettle,
+      getMaxContinuations: () => PROFILE_MAX_CONTINUATIONS[executionProfile],
       getRecipeHints: () => recipes,
       onIncomplete: (notice) => {
         emit({ type: "error", message: notice });
@@ -548,11 +589,12 @@ export async function createRookAgentGateway(
     try {
       const summary = await generateRookCompactionSummary({
         adapter,
-        model: activeModel,
+        model: fastModel ?? activeModel,
         messages,
         task: taskState.snapshot(),
         checklist,
         memoryIds: lastSuppliedMemoryIds,
+        ...(activeReceipt ? { receipt: activeReceipt.summary() } : {}),
         ...(customInstructions !== undefined ? { customInstructions } : {}),
       });
 
@@ -616,7 +658,9 @@ export async function createRookAgentGateway(
     }
   };
 
-  let compactedAtThresholdInRun = false;
+  /** Threshold compaction may recur once this many provider requests have passed since the last one. */
+  const THRESHOLD_COMPACTION_COOLDOWN_REQUESTS = 10;
+  let lastThresholdCompactionAt: number | undefined;
 
   // Agent loop
   const loop = new AgentLoop({
@@ -683,7 +727,13 @@ export async function createRookAgentGateway(
       }
     },
     shouldCompactBeforeTurn: async () => {
-      if (compactedAtThresholdInRun) return false;
+      if (
+        lastThresholdCompactionAt !== undefined &&
+        providerRequests - lastThresholdCompactionAt <
+          THRESHOLD_COMPACTION_COOLDOWN_REQUESTS
+      ) {
+        return false;
+      }
       if (
         !shouldCompactAtThreshold(
           lastInputTokens,
@@ -693,7 +743,7 @@ export async function createRookAgentGateway(
       ) {
         return false;
       }
-      compactedAtThresholdInRun = true;
+      lastThresholdCompactionAt = providerRequests;
       try {
         await compactSession(undefined, "threshold");
         return true;
@@ -823,10 +873,11 @@ export async function createRookAgentGateway(
         throw new Error("A run is already active; use steer or follow_up.");
       }
 
-      compactedAtThresholdInRun = false;
-
       if (mode === "build") {
-        activeReceipt = new TaskReceipt(cwd);
+        activeReceipt = new TaskReceipt(
+          cwd,
+          recipes.map((recipe) => recipe.command),
+        );
         try {
           lastBuildBoundary = await captureReviewBoundary(cwd);
         } catch {
@@ -1134,6 +1185,15 @@ export async function createRookAgentGateway(
     async inspectGitChanges(): Promise<string> {
       const root = reviewWorkspaceRoot(cwd);
       return inspectGitWorkspace(root);
+    },
+
+    getExecutionProfile(): ExecutionProfile {
+      return executionProfile;
+    },
+
+    setExecutionProfile(profile: ExecutionProfile): void {
+      executionProfile = profile;
+      verifyBeforeSettle = profile === "verify";
     },
 
     getAutoInterrogate() {

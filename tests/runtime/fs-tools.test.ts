@@ -84,6 +84,31 @@ describe("Native Rook fs-tools v2", () => {
     expect(ok.details).toMatchObject({ hunksApplied: 2, firstChangedLine: 1 });
   });
 
+  it("renames every exact occurrence in one edit with replaceAll", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rook-fs-rename-"));
+    dirs.push(dir);
+    const filePath = join(dir, "rename.ts");
+    await writeFile(filePath, "oldName();\noldName();\n", "utf8");
+
+    const { read, edit } = toolsMap(dir);
+    await read.execute("r1", { path: "rename.ts" });
+    await expect(
+      edit.execute("e1", {
+        path: "rename.ts",
+        oldText: "oldName",
+        newText: "newName",
+      }),
+    ).rejects.toThrow(/Found 2 matches/);
+
+    await edit.execute("e2", {
+      path: "rename.ts",
+      oldText: "oldName",
+      newText: "newName",
+      replaceAll: true,
+    });
+    expect(await readFile(filePath, "utf8")).toBe("newName();\nnewName();\n");
+  });
+
   it("supports unique indentation-tolerant fallback and reports line numbers on duplicate matches", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rook-fs-fuzzy-"));
     dirs.push(dir);

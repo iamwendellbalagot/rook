@@ -11,8 +11,11 @@ import {
   shellTimeout,
 } from "../../policy/shell-limits.js";
 import { runHostCommand } from "../../policy/process-supervisor.js";
+import { isCheckCommand } from "../check-command.js";
 
 const MAX_INLINE_OUTPUT_BYTES = 16 * 1024;
+const PASSING_CHECK_SUMMARY_BYTES = 2 * 1024;
+const PASSING_CHECK_SUMMARY_LINES = 35;
 const MAX_HEAD_LINES = 80;
 const MAX_TAIL_LINES = 200;
 const HEAD_BYTE_BUDGET = Math.floor(MAX_INLINE_OUTPUT_BYTES * 0.25);
@@ -87,8 +90,12 @@ export function createNativeBashTool(
       }
 
       const truncated = truncateHeadAndTail(fullOutput);
+      const summarizePassing =
+        (result.exitCode ?? 0) === 0 &&
+        totalBytes > PASSING_CHECK_SUMMARY_BYTES &&
+        isCheckCommand(input.command);
       let fullOutputPath: string | undefined = result.artifact;
-      if (truncated.truncated && !fullOutputPath) {
+      if ((truncated.truncated || summarizePassing) && !fullOutputPath) {
         const candidate = join(tmpdir(), `rook-bash-${randomUUID()}.log`);
         try {
           await writeFile(candidate, fullOutput, "utf8");
@@ -114,7 +121,14 @@ export function createNativeBashTool(
       }
 
       let outputText = truncated.text || "(no output)";
-      if (truncated.truncated && fullOutputPath) {
+      if (summarizePassing && fullOutputPath) {
+        const lines = fullOutput.split("\n");
+        const tail = lines
+          .slice(-PASSING_CHECK_SUMMARY_LINES)
+          .join("\n")
+          .slice(-PASSING_CHECK_SUMMARY_BYTES);
+        outputText = `${tail}\n\n[Passing check output summarized: last ${Math.min(PASSING_CHECK_SUMMARY_LINES, lines.length)} of ${lines.length} lines, ${totalBytes} bytes total. Full output: ${fullOutputPath}]`;
+      } else if (truncated.truncated && fullOutputPath) {
         outputText += `\n\n[Showing head+tail (${truncated.shownLines} of ${truncated.totalLines} lines, ${totalBytes} bytes total). Full output: ${fullOutputPath}]`;
       }
 

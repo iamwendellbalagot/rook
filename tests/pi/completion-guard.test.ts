@@ -187,7 +187,7 @@ describe("Rook completion guard", () => {
     expect(
       harness({
         getChecklist: () => [],
-        verifyBeforeSettle: false,
+        getVerifyBeforeSettle: () => false,
         getReceipt: () => makeReceipt("unverified"),
       }).settle(),
     ).toBeUndefined();
