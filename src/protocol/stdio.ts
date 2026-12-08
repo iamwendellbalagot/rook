@@ -483,6 +483,14 @@ export async function runStdioProtocol(
             ? (onSupplied: (ids: readonly string[]) => void) =>
                 cachedRuntime!.createScopedExtension(onSupplied)
             : undefined;
+        const nonInteractiveAsk =
+          processMode !== "build" &&
+          (options.isolatedReview === true || isEphemeral);
+        const effectiveReadOnlyTools = nonInteractiveAsk
+          ? READ_ONLY_TOOLS.filter(
+              (tool) => tool !== "rook_agent" && tool !== "rook_playbook",
+            )
+          : READ_ONLY_TOOLS;
         const factory =
           options.createGateway ??
           ((workspace, sessionDir) =>
@@ -503,19 +511,13 @@ export async function runStdioProtocol(
               // Laplace manages cross-model post-Build interrogation in the Dock.
               autoInterrogate: false,
               // Tool scope is fixed for the lifetime of the stdio process:
-              // ask processes stay read-only apart from approved MCP calls; build processes pin BUILD_TOOLS.
+              // ask processes stay read-only; ephemeral/isolated ask processes also omit interactive/approval tools.
               ...(processMode === "build"
                 ? { allowedTools: [...BUILD_TOOLS] }
                 : {
-                    readOnlyTools:
-                      options.isolatedReview === true
-                        ? READ_ONLY_TOOLS.filter(
-                            (tool) =>
-                              tool !== "rook_agent" && tool !== "rook_playbook",
-                          )
-                        : READ_ONLY_TOOLS,
+                    readOnlyTools: effectiveReadOnlyTools,
                   }),
-              mcpAccess: options.isolatedReview !== true,
+              mcpAccess: !nonInteractiveAsk,
               mcpHost: {
                 prompt: requestAuthPrompt,
                 notify: emitAuthEvent,
@@ -575,13 +577,7 @@ export async function runStdioProtocol(
                   autoApprove: gateway.getAutoApprove?.() ?? false,
                 }
               : {
-                  immutableReadOnlyTools:
-                    options.isolatedReview === true
-                      ? READ_ONLY_TOOLS.filter(
-                          (tool) =>
-                            tool !== "rook_agent" && tool !== "rook_playbook",
-                        )
-                      : [...READ_ONLY_TOOLS],
+                  immutableReadOnlyTools: [...effectiveReadOnlyTools],
                   buildSessions: false,
                 }),
             steering: true,
@@ -591,7 +587,7 @@ export async function runStdioProtocol(
               current: "off",
               available: [],
             },
-            arbitraryMcp: options.isolatedReview !== true,
+            arbitraryMcp: !nonInteractiveAsk,
             capabilitiesInspection: true,
             mcpConfig: true,
           },

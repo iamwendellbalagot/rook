@@ -1017,7 +1017,17 @@ describe("Rook stdio protocol v1", () => {
         }),
       );
       const init = await h.next((m) => m.id === 1);
-      expect(init.result).toMatchObject({ protocolVersion: 1 });
+      expect(init.result).toMatchObject({
+        protocolVersion: 1,
+        capabilities: {
+          arbitraryMcp: false,
+        },
+      });
+      const ephemeralTools = (
+        init.result as { capabilities: { immutableReadOnlyTools: string[] } }
+      ).capabilities.immutableReadOnlyTools;
+      expect(ephemeralTools).not.toContain("rook_agent");
+      expect(ephemeralTools).not.toContain("rook_playbook");
       h.input.close();
       await h.task;
 
