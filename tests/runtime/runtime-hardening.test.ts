@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { AgentLoop } from "../../src/runtime/agent-loop.js";
 import { ExtensionRunner } from "../../src/runtime/extension-runner.js";
+import { Permissions } from "../../src/policy/permissions.js";
+import {
+  ToolPolicy,
+  createToolPolicyExtension,
+} from "../../src/policy/tool-policy.js";
 import { RookSessionStore } from "../../src/runtime/session-store.js";
 import {
   expandSkillCommand,
@@ -274,6 +279,79 @@ describe("Rook native runtime hardening", () => {
     await loop.runPrompt("Read a.ts");
     expect(executed).toBe(false);
     expect(sawValidationError).toBe(true);
+  });
+
+  it("does not leave a mutation lock when a policy-allowed edit fails argument validation", async () => {
+    const dir = await realpath(
+      await mkdtemp(join(tmpdir(), "rook-lock-release-")),
+    );
+    dirs.push(dir);
+    await writeFile(join(dir, "a.ts"), "export const a = 1;\n", "utf8");
+    const session = RookSessionStore.inMemory(dir);
+    const policy = new ToolPolicy(dir, Permissions.configured(dir));
+    policy.setMode("build");
+    policy.setAutoApprove(true);
+    const extensions = new ExtensionRunner();
+    extensions.register(createToolPolicyExtension(policy));
+    let executed = false;
+
+    const editTool = defineTool({
+      name: "edit",
+      label: "Edit",
+      description: "Strict edit",
+      parameters: Type.Object({
+        path: Type.String(),
+        oldText: Type.String(),
+      }),
+      execute: async () => {
+        executed = true;
+        return { content: [{ type: "text", text: "ok" }] };
+      },
+    });
+
+    let turn = 0;
+    const adapter: RookLlmProviderAdapter = {
+      async *stream(): AsyncIterable<LlmStreamChunk> {
+        turn++;
+        yield {
+          type: "done",
+          message: {
+            role: "assistant",
+            content:
+              turn === 1
+                ? [
+                    {
+                      type: "toolCall",
+                      id: "bad-edit",
+                      name: "edit",
+                      arguments: { path: "a.ts", oldText: 5 },
+                    },
+                  ]
+                : [{ type: "text", text: "done" }],
+            stopReason: turn === 1 ? "toolUse" : "stop",
+            timestamp: Date.now(),
+          },
+        };
+      },
+      isContextOverflowError: () => false,
+      isRetryableError: () => false,
+    };
+
+    const loop = new AgentLoop({
+      cwd: dir,
+      adapter,
+      extensions,
+      getSession: () => session,
+      getModel: () => TEST_MODEL,
+      getThinkingLevel: () => "off",
+      getBaseSystemPrompt: () => "Base",
+      getActiveTools: () => [editTool],
+      onEvent: () => {},
+    });
+
+    await loop.runPrompt("Edit a.ts");
+    expect(executed).toBe(false);
+    expect(policy.hasActiveWork).toBe(false);
   });
 
   it("triggers proactive threshold compaction before turns when >= 80% of contextWindow, capped at 250K tokens", async () => {

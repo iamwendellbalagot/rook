@@ -460,30 +460,8 @@ export class AgentLoop {
     const args = call.arguments ?? {};
     const startedAt = Date.now();
 
-    // 1. Policy / budget / pre-call hook
-    const decision = await this.config.extensions.emitToolCall(
-      {
-        type: "tool_call",
-        toolCallId: call.id,
-        toolName: call.name,
-        input: args,
-      },
-      ctx,
-    );
-
-    if (decision?.block) {
-      const reason =
-        decision.reason ?? `Tool '${call.name}' was blocked by policy.`;
-      return {
-        type: "tool_result",
-        toolCallId: call.id,
-        toolName: call.name,
-        input: args,
-        content: [{ type: "text", text: reason }],
-        isError: true,
-      };
-    }
-
+    // Reject unknown or malformed calls before the policy hook: policy.check takes
+    // mutation/shell locks that only release on tool_execution_end.
     const tool = toolMap.get(call.name);
     if (!tool) {
       return {
@@ -506,6 +484,30 @@ export class AgentLoop {
         toolName: call.name,
         input: args,
         content: [{ type: "text", text: validation.message }],
+        isError: true,
+      };
+    }
+
+    // 1. Policy / budget / pre-call hook
+    const decision = await this.config.extensions.emitToolCall(
+      {
+        type: "tool_call",
+        toolCallId: call.id,
+        toolName: call.name,
+        input: args,
+      },
+      ctx,
+    );
+
+    if (decision?.block) {
+      const reason =
+        decision.reason ?? `Tool '${call.name}' was blocked by policy.`;
+      return {
+        type: "tool_result",
+        toolCallId: call.id,
+        toolName: call.name,
+        input: args,
+        content: [{ type: "text", text: reason }],
         isError: true,
       };
     }
