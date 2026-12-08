@@ -9,7 +9,7 @@ import { loadSkillsFromDir, type LoadedSkill } from "./skills-loader.js";
 import type { ExtensionAPI } from "./types.js";
 
 export const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.8;
-export const MAX_AUTO_COMPACTION_TOKENS = 120_000;
+export const MAX_AUTO_COMPACTION_TOKENS = 250_000;
 export const MIN_COMPACTION_CONTEXT_WINDOW = 16_000;
 
 /**

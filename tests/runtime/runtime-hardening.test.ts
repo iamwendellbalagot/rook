@@ -276,12 +276,12 @@ describe("Rook native runtime hardening", () => {
     expect(sawValidationError).toBe(true);
   });
 
-  it("triggers proactive threshold compaction before turns when >= 80% of contextWindow, capped at 120K tokens", async () => {
+  it("triggers proactive threshold compaction before turns when >= 80% of contextWindow, capped at 250K tokens", async () => {
     expect(shouldCompactAtThreshold(80_000, 100_000)).toBe(true);
     expect(shouldCompactAtThreshold(79_999, 100_000)).toBe(false);
     expect(shouldCompactAtThreshold(9_000, 10_000)).toBe(false);
-    expect(shouldCompactAtThreshold(120_000, 1_000_000)).toBe(true);
-    expect(shouldCompactAtThreshold(119_999, 1_000_000)).toBe(false);
+    expect(shouldCompactAtThreshold(250_000, 1_000_000)).toBe(true);
+    expect(shouldCompactAtThreshold(249_999, 1_000_000)).toBe(false);
 
     const dir = await mkdtemp(join(tmpdir(), "rook-threshold-compact-"));
     dirs.push(dir);
