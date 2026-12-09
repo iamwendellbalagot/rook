@@ -369,8 +369,6 @@ export async function runStdioProtocol(
       journal = await EventJournal.open(workspacePath!, nextId);
       sessionId = nextId;
       eventSequence = 0;
-      const usage = current.getContextUsage?.();
-      if (usage) emitUpdate({ type: "context_usage", usage });
     } catch (error) {
       journal = undefined;
       throw error;

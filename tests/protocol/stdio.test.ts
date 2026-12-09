@@ -561,6 +561,35 @@ describe("Rook stdio protocol v1", () => {
     }
   });
 
+  it("reports context size on session responses without updates ahead of the reply", async () => {
+    const fixture = createFixtureGateway();
+    const gateway = {
+      ...fixture.gateway,
+      getContextUsage: () => ({
+        tokens: 1234,
+        contextWindow: 200_000,
+        percent: 1,
+      }),
+    };
+    const h = harness(vi.fn(async () => gateway as never));
+    h.send(rpc(1, "initialize", { protocolVersion: 1 }));
+    await h.next((message) => message.id === 1);
+    h.send(rpc(2, "session/new"));
+    const response = await h.next((message) => message.id === 2);
+    expect(response.result).toMatchObject({
+      contextUsage: { tokens: 1234, contextWindow: 200_000 },
+    });
+    const between = h.output.slice(
+      h.output.findIndex((message) => message.id === 1) + 1,
+      h.output.indexOf(response),
+    );
+    expect(
+      between.filter((message) => message.method === "session/update"),
+    ).toEqual([]);
+    h.input.close();
+    await h.task;
+  });
+
   it("cancels an active run and denies permissions when input disconnects", async () => {
     const fixture = createFixtureGateway("once", true);
     const h = harness(vi.fn(async () => fixture.gateway));
