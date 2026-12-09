@@ -89,6 +89,23 @@ describe("gateway run lifecycle", () => {
     }
   });
 
+  it("exposes no tools to single-shot gateways", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rook-single-shot-"));
+    tempDirs.push(dir);
+    const gateway = await createRookAgentGateway(dir, {
+      sessionDir: join(dir, "sessions"),
+      mcpAccess: false,
+      ephemeralSession: true,
+      readOnlyTools: [],
+      singleShot: true,
+    });
+    try {
+      expect(gateway.getActiveTools()).toEqual([]);
+    } finally {
+      await gateway.dispose();
+    }
+  });
+
   it("toggles mode and auto-approve cleanly", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rook-mode-"));
     tempDirs.push(dir);

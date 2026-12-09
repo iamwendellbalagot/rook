@@ -65,6 +65,14 @@ const READ_ONLY_TOOLS = [
   "rook_agent",
   "rook_playbook",
 ];
+/** Tools for ephemeral and isolated reviews: inspect code and git state, nothing interactive or redundant. */
+const REVIEW_READ_TOOLS = [
+  "read",
+  "find",
+  "rook_search",
+  "rook_code",
+  "rook_inspect",
+];
 
 type GatewayFactory = (
   cwd: string,
@@ -452,7 +460,13 @@ export async function runStdioProtocol(
             ? parseHostContext(params.hostContext)
             : undefined;
         const isEphemeral = params.ephemeral === true;
-        if (options.isolatedReview !== true && !options.createGateway) {
+        const singleShot =
+          isEphemeral && processMode !== "build" && params.singleShot === true;
+        if (
+          options.isolatedReview !== true &&
+          !options.createGateway &&
+          !singleShot
+        ) {
           try {
             if (isEphemeral) {
               cachedRuntime = await loadCachedWorkspaceMemoryRuntime({
@@ -486,11 +500,11 @@ export async function runStdioProtocol(
         const nonInteractiveAsk =
           processMode !== "build" &&
           (options.isolatedReview === true || isEphemeral);
-        const effectiveReadOnlyTools = nonInteractiveAsk
-          ? READ_ONLY_TOOLS.filter(
-              (tool) => tool !== "rook_agent" && tool !== "rook_playbook",
-            )
-          : READ_ONLY_TOOLS;
+        const effectiveReadOnlyTools = singleShot
+          ? []
+          : nonInteractiveAsk
+            ? READ_ONLY_TOOLS.filter((tool) => REVIEW_READ_TOOLS.includes(tool))
+            : READ_ONLY_TOOLS;
         const factory =
           options.createGateway ??
           ((workspace, sessionDir) =>
@@ -508,6 +522,7 @@ export async function runStdioProtocol(
                 : {}),
               ...(scopedFactory ? { scopedMemoryFactory: scopedFactory } : {}),
               ...(hostContext ? { hostContext } : {}),
+              ...(singleShot ? { singleShot: true } : {}),
               // Laplace manages cross-model post-Build interrogation in the Dock.
               autoInterrogate: false,
               // Tool scope is fixed for the lifetime of the stdio process:

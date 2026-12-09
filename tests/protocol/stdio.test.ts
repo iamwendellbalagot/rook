@@ -988,6 +988,29 @@ describe("Rook stdio protocol v1", () => {
     await h.task;
   });
 
+  it("gives single-shot ephemeral asks no tools", async () => {
+    const fixture = createFixtureGateway();
+    const h = harness(
+      vi.fn(async () => fixture.gateway),
+      process.cwd(),
+      undefined,
+      "ask",
+    );
+    h.send(
+      rpc(1, "initialize", {
+        protocolVersion: 1,
+        ephemeral: true,
+        singleShot: true,
+      }),
+    );
+    const init = await h.next((m) => m.id === 1);
+    expect(init.result).toMatchObject({
+      capabilities: { immutableReadOnlyTools: [] },
+    });
+    h.input.close();
+    await h.task;
+  });
+
   it("initializes cleanly with hostContext and isolates memory when isolatedReview is enabled", async () => {
     const fakeHome = await mkdtemp(join(tmpdir(), "rook-home-"));
     const previousRookHome = process.env.ROOK_HOME;
@@ -1028,6 +1051,13 @@ describe("Rook stdio protocol v1", () => {
       ).capabilities.immutableReadOnlyTools;
       expect(ephemeralTools).not.toContain("rook_agent");
       expect(ephemeralTools).not.toContain("rook_playbook");
+      expect([...ephemeralTools].sort()).toEqual([
+        "find",
+        "read",
+        "rook_code",
+        "rook_inspect",
+        "rook_search",
+      ]);
       h.input.close();
       await h.task;
 

@@ -1,5 +1,12 @@
 # Work Handoff Status
 
+## Current handoff — Ephemeral Ask trimming and single-shot mode (2026-12-09)
+
+- **Single-shot ephemeral asks (`src/protocol/stdio.ts`, `src/runtime/rook-agent-gateway.ts`):** `initialize` accepts `singleShot: true` (only with `ephemeral` in Ask mode). Such sessions get no tools (`immutableReadOnlyTools: []`), skip cached memory and repository instructions, skip the execution-policy guidance, and cap provider requests at 1 unless `maxProviderRequests` is set. Used by Laplace's X-Ray, Diff Lens, inline edit, and skill drafter.
+- **Review tool subset (`src/protocol/stdio.ts`):** ephemeral and isolated reviews now expose only `read`, `find`, `rook_search`, `rook_code`, and `rook_inspect`. `ls`, `rook_map`, `rook_history`, and `rook_todo` are no longer offered there. Interactive Plan mode is unchanged.
+- **Validation:** `npx tsc --noEmit`, Prettier on `src` and `tests`, and Vitest on `tests/pi`, `tests/runtime`, `tests/protocol`, and `tests/integration/pi-sdk.test.ts` (31 files, 140 passed). New tests: single-shot gateway has no tools, single-shot initialize capability is empty, and ephemeral reviews expose the five-tool subset.
+- **Not done:** a per-feature `fastModel` route for Laplace one-off features. Laplace re-selects the Dock model after starting an ephemeral session, which would override a gateway-side choice; a UI preference is needed first.
+
 ## Current handoff — Harness overhaul: verification thrash, cache, tools, telemetry (2026-12-09)
 
 - **Verification freshness (`src/pi/task-receipt.ts`):** A passing check is judged only by the workspace fingerprint at finish versus settle. Non-mutating `bash` commands no longer mark earlier passing checks `stale`. Edits to docs-only files (`.md`, `.txt`, `.rst`, `.adoc`, `.css`, `.scss`, `.less`, images) do not count as code edits, so they no longer trigger verification nudges.

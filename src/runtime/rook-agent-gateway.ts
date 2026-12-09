@@ -206,6 +206,8 @@ export interface RookAgentGatewayOptions {
   listRepositoryInstructions?: () => string[] | Promise<string[]>;
   memoryCapture?: MemoryCaptureManager;
   readOnlyTools?: string[];
+  /** One provider request, no tools, no repository instructions or execution policy (one-off Laplace features). */
+  singleShot?: boolean;
   allowedTools?: string[];
   /** False for isolated security review: no MCP servers or MCP tools. */
   mcpAccess?: boolean;
@@ -488,22 +490,26 @@ export async function createRookAgentGateway(
   // Register Rook extensions on ExtensionRunner
   const extensions = new ExtensionRunner();
   extensions.register(createToolPolicyExtension(policy, () => activeReceipt));
-  extensions.register(
-    createExecutionPolicyExtension(() => mode, policyConfig, {
-      projectRecipes: recipes,
-      playbooks,
-    }),
-  );
-
-  if (options.repositoryInstructionsExtension) {
-    extensions.register(options.repositoryInstructionsExtension);
-  } else {
-    const composeInstructions =
-      options.repositoryInstructions ??
-      ((prompt: string) => loadRepositoryInstructions(cwd, prompt));
+  if (!options.singleShot) {
     extensions.register(
-      createRepositoryInstructionsExtension(composeInstructions),
+      createExecutionPolicyExtension(() => mode, policyConfig, {
+        projectRecipes: recipes,
+        playbooks,
+      }),
     );
+  }
+
+  if (!options.singleShot) {
+    if (options.repositoryInstructionsExtension) {
+      extensions.register(options.repositoryInstructionsExtension);
+    } else {
+      const composeInstructions =
+        options.repositoryInstructions ??
+        ((prompt: string) => loadRepositoryInstructions(cwd, prompt));
+      extensions.register(
+        createRepositoryInstructionsExtension(composeInstructions),
+      );
+    }
   }
 
   if (options.memoryContext) {
@@ -551,8 +557,10 @@ export async function createRookAgentGateway(
   }
 
   // Max provider request budget guard (for evals / bounded reviews)
-  if (options.maxProviderRequests !== undefined) {
-    const cap = options.maxProviderRequests;
+  const providerRequestCap =
+    options.maxProviderRequests ?? (options.singleShot ? 1 : undefined);
+  if (providerRequestCap !== undefined) {
+    const cap = providerRequestCap;
     extensions.register((api) => {
       api.on("context", () => {
         if (providerRequests >= cap) {
