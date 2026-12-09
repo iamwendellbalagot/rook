@@ -1,6 +1,13 @@
 # Work Handoff Status
 
-## Current handoff — Ephemeral Ask trimming and single-shot mode (2026-12-09)
+## Current handoff — Context usage after restore and new sessions (2026-12-09)
+
+- **Restored context size (`src/runtime/gateway-helpers.ts`, `src/runtime/rook-agent-gateway.ts`):** `restoreFromSession` sets `lastInputTokens` from the last assistant usage on the branch (`restoredInputTokens`: input + cacheRead + cacheWrite, the same count as live turns). Before, it stayed `null`, so the footer CTX was blank and threshold compaction could not fire before the first turn of a resumed Ask or Build session. If a compaction follows that usage, the compacted context is estimated instead.
+- **Context on session transitions (`src/protocol/stdio.ts`):** `session/load` and `session/new` responses include `contextUsage` (or `null`). After a transition the process also emits a `context_usage` update for an active session. Events emitted during the transition itself are still dropped, because `emitUpdate` has no session id until the transition finishes.
+- **Validation:** `npx tsc --noEmit`; Prettier on `src` and `tests`; Vitest on `tests/pi`, `tests/runtime`, `tests/protocol`, and `tests/integration/pi-sdk.test.ts` (32 files, 144 passed). New `tests/runtime/restored-input-tokens.test.ts` covers no usage, cached usage, latest usage, and post-compaction estimation.
+- **Not done:** a live run that resumes a long Ask and checks that the first Build turn compacts.
+
+## Previous handoff — Ephemeral Ask trimming and single-shot mode (2026-12-09)
 
 - **Single-shot ephemeral asks (`src/protocol/stdio.ts`, `src/runtime/rook-agent-gateway.ts`):** `initialize` accepts `singleShot: true` (only with `ephemeral` in Ask mode). Such sessions get no tools (`immutableReadOnlyTools: []`), skip cached memory and repository instructions, skip the execution-policy guidance, and cap provider requests at 1 unless `maxProviderRequests` is set. Used by Laplace's X-Ray, Diff Lens, inline edit, and skill drafter.
 - **Review tool subset (`src/protocol/stdio.ts`):** ephemeral and isolated reviews now expose only `read`, `find`, `rook_search`, `rook_code`, and `rook_inspect`. `ls`, `rook_map`, `rook_history`, and `rook_todo` are no longer offered there. Interactive Plan mode is unchanged.

@@ -54,6 +54,7 @@ import {
   createLoopGuardExtension,
   discoverRookSkills,
   estimateTokens,
+  restoredInputTokens,
   generateRookCompactionSummary,
   pickInitialModel,
   shouldCompactAtThreshold,
@@ -781,6 +782,7 @@ export async function createRookAgentGateway(
       const found = adapter.getModel(savedModel.provider, savedModel.modelId);
       if (found) activeModel = found;
     }
+    lastInputTokens = restoredInputTokens(session);
     const savedThinking = session.getLastThinkingLevel();
     if (
       savedThinking &&

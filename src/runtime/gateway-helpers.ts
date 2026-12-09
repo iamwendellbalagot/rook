@@ -203,6 +203,32 @@ export function estimateTokens(
   return Math.ceil(chars / 4);
 }
 
+/**
+ * Prompt size of the last provider request in a saved branch, matching how live
+ * turns are counted (input + cache read + cache write). A compaction after that
+ * request makes the stored usage stale, so the compacted context is estimated instead.
+ */
+export function restoredInputTokens(
+  session: Pick<RookSessionStore, "getBranch" | "buildContextMessages">,
+): number | null {
+  const branch = session.getBranch();
+  for (let index = branch.length - 1; index >= 0; index--) {
+    const entry = branch[index]!;
+    if (entry.type === "compaction") {
+      return estimateTokens(session.buildContextMessages());
+    }
+    if (entry.type !== "message" || entry.message.role !== "assistant") {
+      continue;
+    }
+    const usage = entry.message.usage;
+    if (!usage) continue;
+    const total =
+      usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+    return total > 0 ? total : null;
+  }
+  return null;
+}
+
 export async function generateRookCompactionSummary(params: {
   adapter: PiAiRuntimeAdapter;
   model: RookModelDescriptor | undefined;

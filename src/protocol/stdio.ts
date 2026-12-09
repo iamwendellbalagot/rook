@@ -369,6 +369,8 @@ export async function runStdioProtocol(
       journal = await EventJournal.open(workspacePath!, nextId);
       sessionId = nextId;
       eventSequence = 0;
+      const usage = current.getContextUsage?.();
+      if (usage) emitUpdate({ type: "context_usage", usage });
     } catch (error) {
       journal = undefined;
       throw error;
@@ -870,7 +872,12 @@ export async function runStdioProtocol(
           if (!initialized)
             throw new RpcError(-32001, "Initialize the Rook connection first.");
           await transitionSession(current, () => current.newSession());
-          respond(id, { workspaceId, sessionId, mode: processMode });
+          respond(id, {
+            workspaceId,
+            sessionId,
+            mode: processMode,
+            contextUsage: current.getContextUsage?.() ?? null,
+          });
           return;
         }
         case "session/list": {
@@ -891,7 +898,12 @@ export async function runStdioProtocol(
           if (current.currentSession().id === params.sessionId) {
             sessionId = params.sessionId;
             journal ??= await EventJournal.open(workspacePath!, sessionId);
-            respond(id, { workspaceId, sessionId, mode: processMode });
+            respond(id, {
+              workspaceId,
+              sessionId,
+              mode: processMode,
+              contextUsage: current.getContextUsage?.() ?? null,
+            });
             return;
           }
           const sessions = await current.listSessions();
@@ -903,7 +915,12 @@ export async function runStdioProtocol(
           await transitionSession(current, () =>
             current.resumeSession(selected.path),
           );
-          respond(id, { workspaceId, sessionId, mode: processMode });
+          respond(id, {
+            workspaceId,
+            sessionId,
+            mode: processMode,
+            contextUsage: current.getContextUsage?.() ?? null,
+          });
           return;
         }
         case "session/replay": {
