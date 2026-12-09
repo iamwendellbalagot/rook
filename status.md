@@ -1,6 +1,14 @@
 # Work Handoff Status
 
-## Current handoff — Context usage after restore and new sessions (2026-12-09)
+## Current handoff — Compaction ceiling back to 250K (2026-12-09)
+
+- **Ceiling (`src/runtime/gateway-helpers.ts`):** `MAX_AUTO_COMPACTION_TOKENS` is `250_000` (was `110_000`). Auto-compaction still fires at the lower of 80% of the context window and this ceiling, so models with windows under 312.5K are unaffected.
+- **Pruning watermark (`src/runtime/tool-output-pruner.ts`):** `PRUNE_WATERMARK_TOKENS` moves to `250_000` with it, so stale tool output is not stubbed before compaction would run.
+- **Tests:** `tests/runtime/runtime-hardening.test.ts` threshold assertions use 250K. `tests/runtime/context-economy.test.ts` runs 50 turns, so the pruner tests cross the new watermark.
+- **Validation:** `npx tsc --noEmit`; Prettier on `src` and `tests`; Vitest on `tests/runtime`, `tests/pi`, `tests/protocol`, and `tests/integration/pi-sdk.test.ts` (32 files, 145 passed).
+- **Not done:** a live session that measures how far requests grow past the old 110K before compaction.
+
+## Previous handoff — Context usage after restore and new sessions (2026-12-09)
 
 - **Restored context size (`src/runtime/gateway-helpers.ts`, `src/runtime/rook-agent-gateway.ts`):** `restoreFromSession` sets `lastInputTokens` from the last assistant usage on the branch (`restoredInputTokens`: input + cacheRead + cacheWrite, the same count as live turns). Before, it stayed `null`, so the footer CTX was blank and threshold compaction could not fire before the first turn of a resumed Ask or Build session. If a compaction follows that usage, the compacted context is estimated instead.
 - **Context on session responses (`src/protocol/stdio.ts`):** `session/load` and `session/new` responses include `contextUsage` (or `null`). Do not emit a notification from inside a session transition. Laplace reads the startup `session/load` and `session/list` replies line by line (`rook_rpc`), so an update ahead of a reply makes startup fail with "Rook rejected the session request." (regression fixed in this commit).

@@ -8,7 +8,7 @@ const PRUNABLE_TOOLS = new Set(["bash", "rook_inspect", "rook_search"]);
 const MIN_PRUNABLE_CHARS = 2_000;
 const KEEP_RECENT_ASSISTANT_TURNS = 6;
 /** Matches the auto-compaction ceiling: pruning rewrites history, so it waits for a compaction boundary. */
-const PRUNE_WATERMARK_TOKENS = 110_000;
+const PRUNE_WATERMARK_TOKENS = 250_000;
 const PRUNE_STEP_TOKENS = 40_000;
 
 /**

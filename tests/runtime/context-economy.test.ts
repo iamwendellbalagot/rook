@@ -58,7 +58,7 @@ describe("ToolOutputPruner", () => {
       ...turn(1, "read", BIG),
       ...turn(2, "bash", BIG),
     ];
-    for (let index = 3; index <= 30; index++) {
+    for (let index = 3; index <= 50; index++) {
       messages.push(...turn(index, "bash", BIG));
     }
     const original = JSON.stringify(messages);
@@ -81,7 +81,7 @@ describe("ToolOutputPruner", () => {
     });
     const recent = pruned.find(
       (message) =>
-        message.role === "toolResult" && message.toolCallId === "call-30",
+        message.role === "toolResult" && message.toolCallId === "call-50",
     );
     expect(recent).toMatchObject({ content: [{ type: "text", text: BIG }] });
     expect(JSON.stringify(messages)).toBe(original);
@@ -89,7 +89,7 @@ describe("ToolOutputPruner", () => {
 
   it("keeps the stub stable across later turns and points to a spilled log", () => {
     const messages: RookMessage[] = [];
-    for (let index = 1; index <= 30; index++) {
+    for (let index = 1; index <= 50; index++) {
       const [call, result] = turn(index, "bash", BIG);
       if (index === 2) {
         messages.push(call!, {
@@ -100,7 +100,7 @@ describe("ToolOutputPruner", () => {
     }
     const pruner = new ToolOutputPruner();
     const first = pruner.apply(messages, "s");
-    messages.push(...turn(31, "bash", BIG));
+    messages.push(...turn(51, "bash", BIG));
     const second = pruner.apply(messages, "s");
     const stubText = (list: RookMessage[]) =>
       list.find(

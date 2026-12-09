@@ -10,7 +10,7 @@ import { loadSkillsFromDir, type LoadedSkill } from "./skills-loader.js";
 import type { ExtensionAPI } from "./types.js";
 
 export const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.8;
-export const MAX_AUTO_COMPACTION_TOKENS = 110_000;
+export const MAX_AUTO_COMPACTION_TOKENS = 250_000;
 export const MIN_COMPACTION_CONTEXT_WINDOW = 16_000;
 /** Recent messages kept verbatim in the compaction transcript; older ones are truncated. */
 const RECENT_VERBATIM_MESSAGES = 4;
