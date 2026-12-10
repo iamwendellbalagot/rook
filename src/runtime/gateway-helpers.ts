@@ -190,17 +190,30 @@ export function discoverRookSkills(cwd: string): LoadedSkill[] {
   return merged;
 }
 
+/** Providers bill an image by its pixel size, roughly 1.2K tokens for a typical screenshot; base64 text would overcount it. */
+const IMAGE_TOKEN_ESTIMATE = 1_200;
+
 export function estimateTokens(
   messages: readonly { content: unknown }[],
 ): number {
-  let chars = 0;
+  let tokens = 0;
   for (const msg of messages) {
-    chars +=
-      typeof msg.content === "string"
-        ? msg.content.length
-        : JSON.stringify(msg.content).length;
+    if (typeof msg.content === "string") {
+      tokens += msg.content.length / 4;
+      continue;
+    }
+    if (!Array.isArray(msg.content)) {
+      tokens += JSON.stringify(msg.content).length / 4;
+      continue;
+    }
+    for (const part of msg.content as readonly { type?: unknown }[]) {
+      tokens +=
+        part?.type === "image"
+          ? IMAGE_TOKEN_ESTIMATE
+          : JSON.stringify(part).length / 4;
+    }
   }
-  return Math.ceil(chars / 4);
+  return Math.ceil(tokens);
 }
 
 /**

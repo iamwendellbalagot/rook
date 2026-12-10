@@ -80,6 +80,14 @@ export interface ModelInfo {
   provider: string;
   id: string;
   name: string;
+  /** Input kinds the model accepts; images are dropped before the request when "image" is absent. */
+  input?: ("text" | "image")[];
+}
+
+/** A base64-encoded image attached to a new prompt. */
+export interface PromptImage {
+  data: string;
+  mimeType: string;
 }
 
 export interface ProviderInfo {
@@ -307,7 +315,11 @@ export interface RunTelemetry {
 
 export interface AgentGateway {
   isRunning(): boolean;
-  send(prompt: string, disposition?: PromptDisposition): Promise<void>;
+  send(
+    prompt: string,
+    disposition?: PromptDisposition,
+    images?: PromptImage[],
+  ): Promise<void>;
   cancel(): Promise<void>;
   listModels(): Promise<ModelInfo[]>;
   currentModel(): ModelInfo | undefined;

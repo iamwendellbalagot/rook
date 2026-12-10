@@ -9,6 +9,7 @@ import {
   readProtocolLines,
   runStdioProtocol,
 } from "../../src/protocol/stdio.js";
+import { MAX_LINE_BYTES } from "../../src/protocol/stdio-helpers.js";
 
 class InputQueue implements AsyncIterable<string> {
   private values: string[] = [];
@@ -752,7 +753,7 @@ describe("Rook stdio protocol v1", () => {
 
   it("rejects oversized frames without buffering the following request", async () => {
     const stream = Readable.from([
-      Buffer.from("x".repeat(1024 * 1024 + 10)),
+      Buffer.from("x".repeat(MAX_LINE_BYTES + 10)),
       Buffer.from('\n{"jsonrpc":"2.0","id":7,"method":"noop"}\n'),
     ]);
     const frames = [];

@@ -1,6 +1,18 @@
 # Work Handoff Status
 
-## Current handoff — MCP servers work end to end in Laplace (2026-12-11)
+## Current handoff — Image input for Rook Dock and the read tool (2026-12-11)
+
+- **Why images were not read:** pi-ai drops image parts unless the model lists `"image"` in `input`. Custom models from `models.json` default to `["text"]`, so the RONE models were text-only and every image was silently removed, including `read` output. Laplace now sets `input` per model.
+- **Prompts (`src/protocol/stdio.ts`, `src/protocol/stdio-helpers.ts`):** `session/prompt` accepts `images: [{ mimeType, data }]`, up to 4 PNG/JPEG/GIF/WebP images of 5 MiB decoded each (`src/runtime/image-limits.ts`). Images are rejected on steer or follow-up. `MAX_LINE_BYTES` rises from 1 MiB to 28 MiB so four base64 images fit one frame.
+- **Agent loop (`src/runtime/agent-loop.ts`, `src/runtime/rook-agent-gateway.ts`):** the first user message of a run becomes `[text, ...image parts]`. `send` refuses images when the active model lacks `"image"` input, with the model name in the message.
+- **Model input:** `listModels` and `currentModel` return `input`, so Laplace can show whether a model reads images.
+- **Read tool:** images over 5 MiB return an error with the limit instead of an oversized payload.
+- **Token estimate (`src/runtime/gateway-helpers.ts`):** an image counts about 1,200 tokens. Before, its base64 text counted as roughly 1 token per 4 characters, which could trigger compaction early.
+- **Tests:** `tests/runtime/image-input.test.ts` (read tool image and size cap, image token estimate, prompt image validation). `tests/protocol/stdio.test.ts` and `tests/runtime/restored-input-tokens.test.ts` pass. `npm run typecheck` is clean.
+- **Smoke test against the staged runtime:** a text-only RONE model refuses an image prompt with "can't read images" before any network call. A bad MIME type is rejected at the protocol layer. An OpenAI model with image input accepted a 1 px PNG prompt.
+- **Not done:** the Rook TUI has no paste or attach, by design. Image history is not saved on session replay; the text of an image prompt is kept, but its image is dropped.
+
+## Previous handoff — MCP servers work end to end in Laplace (2026-12-11)
 
 - **OAuth (`src/runtime/mcp-oauth-store.ts`, `src/runtime/mcp-manager.ts`):** HTTP servers use `@earendil-works/pi-mcp`'s `createMcpAuthProvider`. Tokens live in `~/.pi/agent/mcp-auth.json` under pi's `mcp__<server>|<url>` key, written 0600 with other entries kept. Sign-in is `login` (returns the browser URL), then `complete` (waits for the loopback redirect), with `logout` clearing tokens. Connect failures for OAuth servers without tokens show `needs-auth`.
 - **Startup and trust:** enabled servers connect in the background at session start, bounded at 15s each, and the first prompt waits for them. `--project-trusted` (passed by Laplace) gates project-level servers. Stdio servers get a GUI-safe PATH (Homebrew, `~/.local/bin`, `~/.cargo/bin`, nvm), since Laplace launches Rook with the minimal macOS PATH.

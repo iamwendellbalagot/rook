@@ -1,17 +1,59 @@
 import type {
   AgentGateway,
   ProviderAuthPrompt,
+  PromptImage,
   SessionInfo,
 } from "../pi/agent-gateway.js";
 import {
   loadWorkspaceModelProviders,
   workspaceModelEndpoint,
 } from "../pi/workspace-models.js";
+import {
+  MAX_IMAGE_BASE64_CHARS,
+  MAX_IMAGE_BYTES,
+  MAX_PROMPT_IMAGES,
+  PROMPT_IMAGE_MIME_TYPES,
+} from "../runtime/image-limits.js";
 
 export type JsonObject = Record<string, unknown>;
 export type RpcId = string | number;
 
-export const MAX_LINE_BYTES = 1024 * 1024;
+/** Largest protocol frame: four base64-encoded 5 MiB prompt images plus text. */
+export const MAX_LINE_BYTES = 28 * 1024 * 1024;
+
+export function parsePromptImages(value: unknown): PromptImage[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_PROMPT_IMAGES) {
+    throw new RpcError(
+      -32602,
+      `images must be an array of at most ${MAX_PROMPT_IMAGES} images.`,
+    );
+  }
+  return value.map((item) => {
+    if (
+      !isObject(item) ||
+      typeof item.data !== "string" ||
+      typeof item.mimeType !== "string" ||
+      !(PROMPT_IMAGE_MIME_TYPES as readonly string[]).includes(item.mimeType)
+    ) {
+      throw new RpcError(
+        -32602,
+        "Each image needs base64 data and a PNG, JPEG, GIF, or WebP mimeType.",
+      );
+    }
+    if (
+      item.data.length === 0 ||
+      item.data.length > MAX_IMAGE_BASE64_CHARS ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(item.data)
+    ) {
+      throw new RpcError(
+        -32602,
+        `Each image must be valid base64 and at most ${MAX_IMAGE_BYTES / (1024 * 1024)} MiB.`,
+      );
+    }
+    return { data: item.data, mimeType: item.mimeType };
+  });
+}
 
 export class RpcError extends Error {
   constructor(

@@ -11,6 +11,7 @@ import {
 } from "node:path";
 import { promisify } from "node:util";
 import { Type } from "typebox";
+import { MAX_IMAGE_BYTES } from "../image-limits.js";
 import { defineTool, type RookToolDefinition } from "../types.js";
 import { FileReadTracker } from "./file-state.js";
 import { checkFileSyntax } from "./syntax-check.js";
@@ -389,6 +390,17 @@ export function createReadTool(
       const ext = extname(target).toLowerCase();
       const mimeType = IMAGE_MIME[ext];
       if (mimeType) {
+        if (buf.length > MAX_IMAGE_BYTES) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `Image ${params.path} is ${buf.length} bytes; the limit is ${MAX_IMAGE_BYTES} bytes. Resize or crop it and try again.`,
+              },
+            ],
+            isError: true,
+          };
+        }
         return {
           content: [
             { type: "text", text: `Read image file [${mimeType}]` },

@@ -1,6 +1,7 @@
 import type {
   AssistantMessage,
   CacheRetention,
+  ImagePart,
   LlmToolSpec,
   RookLlmProviderAdapter,
   RookMessage,
@@ -8,6 +9,7 @@ import type {
   ThinkingLevel,
   ToolCallPart,
   ToolResultContentPart,
+  UserContentPart,
 } from "./llm-types.js";
 import type {
   ExtensionContext,
@@ -125,6 +127,7 @@ export class AgentLoop {
   async runPrompt(
     prompt: string,
     messageType: "user" | "steer" | "followUp" | "custom" = "user",
+    images: readonly ImagePart[] = [],
   ): Promise<{ aborted: boolean }> {
     if (this.running) {
       throw new Error("An agent run is already in progress.");
@@ -139,7 +142,7 @@ export class AgentLoop {
     let outcome: "completed" | "aborted" | "error" = "completed";
 
     try {
-      await this.executePromptCycle(prompt, messageType, signal);
+      await this.executePromptCycle(prompt, messageType, signal, images);
 
       // Drain queued follow-up prompts while not aborted.
       while (!signal.aborted && this.followUpQueue.length > 0) {
@@ -188,6 +191,7 @@ export class AgentLoop {
     prompt: string,
     messageType: "user" | "steer" | "followUp" | "custom",
     signal: AbortSignal,
+    images: readonly ImagePart[] = [],
   ): Promise<void> {
     const session = this.config.getSession();
     const ctx = this.extensionContext();
@@ -205,9 +209,11 @@ export class AgentLoop {
     );
 
     let systemPrompt = beforeStart.systemPrompt;
+    const userContent: string | UserContentPart[] =
+      images.length > 0 ? [{ type: "text", text: prompt }, ...images] : prompt;
     session.appendMessage({
       role: "user",
-      content: prompt,
+      content: userContent,
       timestamp: Date.now(),
     });
     for (const injected of beforeStart.messages) {

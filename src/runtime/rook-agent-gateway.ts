@@ -16,6 +16,7 @@ import type {
   McpCommandNotice,
   McpStatusReport,
   ModelInfo,
+  PromptImage,
   PermissionDecision,
   PermissionMode,
   PromptDisposition,
@@ -874,9 +875,26 @@ export async function createRookAgentGateway(
   const gateway: AgentGateway = {
     isRunning: () => loop.isRunning(),
 
-    async send(prompt: string, disposition: PromptDisposition = "normal") {
+    async send(
+      prompt: string,
+      disposition: PromptDisposition = "normal",
+      images: PromptImage[] = [],
+    ) {
       cachedSkills = discoverRookSkills(cwd);
       const expandedPrompt = expandSkillCommand(prompt, cachedSkills).expanded;
+
+      if (images.length > 0) {
+        if (loop.isRunning() || disposition !== "normal") {
+          throw new Error(
+            "Images can only be sent with a new prompt, not as a steer or follow-up.",
+          );
+        }
+        if (!activeModel?.input?.includes("image")) {
+          throw new Error(
+            `${activeModel?.name ?? "The selected model"} can't read images. Choose a model with image input.`,
+          );
+        }
+      }
 
       if (loop.isRunning()) {
         if (disposition === "steer") {
@@ -906,7 +924,15 @@ export async function createRookAgentGateway(
         activeReceipt = undefined;
       }
 
-      const { aborted } = await loop.runPrompt(expandedPrompt, "user");
+      const { aborted } = await loop.runPrompt(
+        expandedPrompt,
+        "user",
+        images.map((image) => ({
+          type: "image" as const,
+          data: image.data,
+          mimeType: image.mimeType,
+        })),
+      );
 
       if (mode === "build" && activeReceipt && !aborted) {
         const text = activeReceipt.render();
@@ -941,6 +967,7 @@ export async function createRookAgentGateway(
         provider: m.provider,
         id: m.id,
         name: m.name,
+        input: m.input,
       }));
     },
 
@@ -950,6 +977,7 @@ export async function createRookAgentGateway(
         provider: activeModel.provider,
         id: activeModel.id,
         name: activeModel.name,
+        input: activeModel.input,
       };
     },
 
