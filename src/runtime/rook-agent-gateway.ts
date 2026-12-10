@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { McpOAuthAuthorizationRequiredError } from "@earendil-works/pi-mcp/oauth";
 import { Type } from "typebox";
 import type {
   AgentEvent,
@@ -9,9 +10,11 @@ import type {
   ExternalAccessGrant,
   ExternalAccessRequest,
   ForkPoint,
+  McpAction,
+  McpActionOutcome,
   McpCommandHost,
   McpCommandNotice,
-  McpCommandResult,
+  McpStatusReport,
   ModelInfo,
   PermissionDecision,
   PermissionMode,
@@ -214,6 +217,8 @@ export interface RookAgentGatewayOptions {
   mcpAccess?: boolean;
   /** Host channels for MCP sign-in events and redirect prompts. */
   mcpHost?: McpCommandHost;
+  /** Trusted workspaces let project-level mcp.json servers start; untrusted ones stay inactive. */
+  mcpProjectTrusted?: boolean;
   reviewBudget?: ReviewBudget;
   maxOutputTokensPerResponse?: number;
   maxProviderRequests?: number;
@@ -312,10 +317,12 @@ export async function createRookAgentGateway(
   // MCP manager
   const mcpManager = new RookMcpManager(cwd, {
     enabled: options.mcpAccess !== false,
-    trustProject: true,
+    trustProject: options.mcpProjectTrusted === true,
   });
+  let mcpStartup: Promise<void> = Promise.resolve();
   if (options.mcpAccess !== false) {
     await mcpManager.reloadConfigs();
+    mcpStartup = mcpManager.connectEnabled();
   }
 
   // Subagent & playbook definitions
@@ -883,6 +890,8 @@ export async function createRookAgentGateway(
         throw new Error("A run is already active; use steer or follow_up.");
       }
 
+      await mcpStartup;
+
       if (mode === "build") {
         activeReceipt = new TaskReceipt(
           cwd,
@@ -1046,87 +1055,79 @@ export async function createRookAgentGateway(
       return cachedSkills.some((s) => s.name === cmd);
     },
 
-    async runMcpCommand(
-      command: string,
-      _stream: boolean,
-    ): Promise<McpCommandResult> {
-      const notices: McpCommandNotice[] = [];
-      const trimmed = command.trim();
+    async mcpStatus(projectTrusted: boolean): Promise<McpStatusReport> {
+      await mcpManager.setProjectTrusted(projectTrusted);
       await mcpManager.reloadConfigs();
+      return { servers: mcpManager.statuses(), issues: [] };
+    },
 
-      if (!trimmed) {
-        const states = mcpManager.getServerStates();
-        if (states.length === 0) {
-          notices.push({
-            level: "info",
-            message: "No MCP servers configured.",
-          });
-        } else {
-          for (const state of states) {
-            const statusText = state.error
-              ? `error: ${state.error}`
-              : !state.enabled
-                ? "disabled"
-                : state.connected
-                  ? `connected (${state.tools.length} tools)`
-                  : "disconnected";
-            notices.push({
-              level: state.error ? "warning" : "info",
-              message: `${state.name}: ${statusText} (direct)`,
-            });
+    async mcpAction(
+      action: McpAction,
+      name: string,
+      projectTrusted: boolean,
+    ): Promise<McpActionOutcome> {
+      try {
+        await mcpManager.setProjectTrusted(projectTrusted);
+        switch (action) {
+          case "login": {
+            const authorizationUrl = await mcpManager.login(name);
+            if (authorizationUrl) {
+              return {
+                notices: [
+                  {
+                    level: "info",
+                    message: `Finish signing in to '${name}' in your browser.`,
+                  },
+                ],
+                authorizationUrl,
+              };
+            }
+            return {
+              notices: [
+                { level: "info", message: `Connected MCP server '${name}'.` },
+              ],
+            };
           }
+          case "complete":
+            await mcpManager.completeSignIn(name);
+            return {
+              notices: [{ level: "info", message: `Signed in to '${name}'.` }],
+            };
+          case "reconnect":
+            await mcpManager.disconnectServer(name);
+            await mcpManager.connectServer(name);
+            return {
+              notices: [
+                { level: "info", message: `Reconnected MCP server '${name}'.` },
+              ],
+            };
+          case "logout":
+            await mcpManager.signOut(name);
+            return {
+              notices: [{ level: "info", message: `Signed out of '${name}'.` }],
+            };
         }
-        return { notices };
+      } catch (error) {
+        return {
+          notices: [
+            {
+              level: "error",
+              message:
+                error instanceof McpOAuthAuthorizationRequiredError
+                  ? `Sign in to '${name}' first.`
+                  : error instanceof Error
+                    ? error.message
+                    : String(error),
+            },
+          ],
+        };
       }
+    },
 
-      const [action, name] = trimmed.split(/\s+/);
-      if (action === "reconnect" && name) {
-        try {
-          await mcpManager.disconnectServer(name);
-          await mcpManager.connectServer(name);
-          notices.push({
-            level: "info",
-            message: `Reconnected MCP server '${name}'.`,
-          });
-        } catch (error) {
-          notices.push({
-            level: "error",
-            message: error instanceof Error ? error.message : String(error),
-          });
-        }
-        return { notices };
-      }
-
-      if (action === "logout" && name) {
-        await mcpManager.disconnectServer(name);
-        notices.push({
-          level: "info",
-          message: `Disconnected MCP server '${name}'.`,
-        });
-        return { notices };
-      }
-
-      if (action === "login" && name) {
-        try {
-          await mcpManager.connectServer(name);
-          notices.push({
-            level: "info",
-            message: `Connected MCP server '${name}'.`,
-          });
-        } catch (error) {
-          notices.push({
-            level: "error",
-            message: error instanceof Error ? error.message : String(error),
-          });
-        }
-        return { notices };
-      }
-
-      notices.push({
-        level: "warning",
-        message: `Unsupported /mcp command: ${trimmed}`,
-      });
-      return { notices };
+    async refreshMcpServers(projectTrusted: boolean): Promise<void> {
+      await mcpManager.setProjectTrusted(projectTrusted);
+      await mcpManager.reloadConfigs();
+      void mcpManager.connectEnabled();
     },
 
     listForkPoints(): ForkPoint[] {

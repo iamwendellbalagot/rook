@@ -73,8 +73,9 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     let mode: StdioMode | undefined;
     let autoApprove = false;
     let isolatedReview = false;
+    let projectTrusted = false;
     const usage =
-      "Usage: rook --stdio [--cwd PATH] [--mode ask|build] [--auto-approve] [--isolated-review]";
+      "Usage: rook --stdio [--cwd PATH] [--mode ask|build] [--auto-approve] [--isolated-review] [--project-trusted]";
     for (let index = 1; index < args.length; index++) {
       const arg = args[index];
       if (arg === "--cwd") {
@@ -89,6 +90,8 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
         autoApprove = true;
       } else if (arg === "--isolated-review") {
         isolatedReview = true;
+      } else if (arg === "--project-trusted") {
+        projectTrusted = true;
       } else {
         throw new Error(usage);
       }
@@ -99,6 +102,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
       mode ?? "ask",
       autoApprove,
       isolatedReview,
+      projectTrusted,
     );
     return;
   }

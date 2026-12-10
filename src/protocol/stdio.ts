@@ -12,7 +12,6 @@ import type {
   ProviderAuthPrompt,
 } from "../pi/agent-gateway.js";
 import { BUILD_TOOLS, createPiAgentGateway } from "../pi/pi-agent-gateway.js";
-import { parseMcpStatus } from "../pi/mcp-status.js";
 import {
   loadWorkspaceModelProviders,
   workspaceEndpointFingerprint,
@@ -102,6 +101,8 @@ export interface StdioProtocolOptions {
   autoApprove?: boolean;
   /** Isolated security review: no MCP servers, MCP tools, or codemode. */
   isolatedReview?: boolean;
+  /** The host trusts this workspace, so project-level MCP servers may start. */
+  projectTrusted?: boolean;
   input: AsyncIterable<string | Error>;
   write: Write;
   onError?: (message: string) => void;
@@ -533,6 +534,7 @@ export async function runStdioProtocol(
                     readOnlyTools: effectiveReadOnlyTools,
                   }),
               mcpAccess: !nonInteractiveAsk,
+              mcpProjectTrusted: options.projectTrusted === true,
               mcpHost: {
                 prompt: requestAuthPrompt,
                 notify: emitAuthEvent,
@@ -1181,13 +1183,9 @@ export async function runStdioProtocol(
         }
         case "mcp/status": {
           const current = requireReady();
-          if (!current.runMcpCommand)
+          if (!current.mcpStatus)
             throw new RpcError(-32004, "MCP status is unavailable.");
-          const result = await current.runMcpCommand("", false);
-          const report = parseMcpStatus(
-            result.notices.map((notice) => notice.message).join("\n"),
-          );
-          respond(id, { ...report, notices: result.notices });
+          respond(id, await current.mcpStatus(params.projectTrusted === true));
           return;
         }
         case "mcp/action": {
@@ -1197,26 +1195,34 @@ export async function runStdioProtocol(
           if (
             (action !== "login" &&
               action !== "logout" &&
-              action !== "reconnect") ||
+              action !== "reconnect" &&
+              action !== "complete") ||
             typeof name !== "string" ||
             !/^[A-Za-z0-9_.-]{1,128}$/.test(name)
           )
             throw new RpcError(
               -32602,
-              "action (login, logout, reconnect) and a valid server name are required.",
+              "action (login, logout, reconnect, complete) and a valid server name are required.",
             );
-          if (!current.runMcpCommand)
+          if (!current.mcpAction)
             throw new RpcError(-32004, "MCP actions are unavailable.");
-          const result = await current.runMcpCommand(`${action} ${name}`, true);
-          respond(id, { notices: result.notices });
+          respond(
+            id,
+            await current.mcpAction(
+              action,
+              name,
+              params.projectTrusted === true,
+            ),
+          );
           return;
         }
         case "mcp/update": {
-          requireIdle();
+          const current = requireIdle();
           const cwd = workspacePath ?? resolve(options.cwd ?? process.cwd());
           if (
             (params.action !== "toggle" &&
               params.action !== "add" &&
+              params.action !== "edit" &&
               params.action !== "remove") ||
             (params.scope !== "global" && params.scope !== "project") ||
             typeof params.name !== "string"
@@ -1249,6 +1255,7 @@ export async function runStdioProtocol(
             ...(typeof params.url === "string" ? { url: params.url } : {}),
             projectTrusted: params.projectTrusted === true,
           });
+          await current.refreshMcpServers?.(params.projectTrusted === true);
           respond(id, updated);
           return;
         }
@@ -1339,6 +1346,7 @@ export async function runStdioProcess(
   mode: StdioMode = "ask",
   autoApprove = false,
   isolatedReview = false,
+  projectTrusted = false,
 ): Promise<void> {
   const input = readProtocolLines(process.stdin);
   await runStdioProtocol({
@@ -1347,6 +1355,7 @@ export async function runStdioProcess(
     mode,
     autoApprove,
     isolatedReview,
+    projectTrusted,
     input,
     write: async (message) => {
       const output = `${JSON.stringify(message)}\n`;

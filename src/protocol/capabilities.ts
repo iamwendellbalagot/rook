@@ -108,7 +108,7 @@ export interface SkillInspectResult {
 }
 
 export interface McpUpdateParams {
-  action: "toggle" | "add" | "remove";
+  action: "toggle" | "add" | "edit" | "remove";
   scope: "global" | "project";
   name: string;
   enabled?: boolean;
@@ -679,6 +679,37 @@ export async function applyMcpConfigUpdate(
     } else {
       throw new Error('transport must be "stdio" or "http".');
     }
+  } else if (params.action === "edit") {
+    editMcpFile(targetPath, (servers) => {
+      const current = servers[params.name];
+      if (!current) {
+        throw new Error(
+          `MCP server "${params.name}" was not found in ${targetPath}.`,
+        );
+      }
+      if (params.transport === "stdio") {
+        const command = params.command?.trim();
+        if (!command)
+          throw new Error("Command is required for stdio MCP servers.");
+        const args = (params.args ?? []).map((a) => a.trim()).filter(Boolean);
+        delete current.url;
+        current.command = command;
+        if (args.length > 0) current.args = args;
+        else delete current.args;
+      } else if (params.transport === "http") {
+        const url = params.url?.trim();
+        if (!url) throw new Error("URL is required for HTTP MCP servers.");
+        const checked = sanitizeUrl(url);
+        if (!checked.valid) {
+          throw new Error(checked.error ?? "Invalid MCP server URL.");
+        }
+        delete current.command;
+        delete current.args;
+        current.url = url;
+      } else {
+        throw new Error('transport must be "stdio" or "http".');
+      }
+    });
   } else if (params.action === "remove") {
     if (!existsSync(targetPath)) {
       throw new Error(`No MCP config file exists at ${targetPath}.`);

@@ -1,6 +1,16 @@
 # Work Handoff Status
 
-## Current handoff — Compaction ceiling back to 250K (2026-12-09)
+## Current handoff — MCP servers work end to end in Laplace (2026-12-11)
+
+- **OAuth (`src/runtime/mcp-oauth-store.ts`, `src/runtime/mcp-manager.ts`):** HTTP servers use `@earendil-works/pi-mcp`'s `createMcpAuthProvider`. Tokens live in `~/.pi/agent/mcp-auth.json` under pi's `mcp__<server>|<url>` key, written 0600 with other entries kept. Sign-in is `login` (returns the browser URL), then `complete` (waits for the loopback redirect), with `logout` clearing tokens. Connect failures for OAuth servers without tokens show `needs-auth`.
+- **Startup and trust:** enabled servers connect in the background at session start, bounded at 15s each, and the first prompt waits for them. `--project-trusted` (passed by Laplace) gates project-level servers. Stdio servers get a GUI-safe PATH (Homebrew, `~/.local/bin`, `~/.cargo/bin`, nvm), since Laplace launches Rook with the minimal macOS PATH.
+- **Protocol (`src/protocol/stdio.ts`, `src/protocol/capabilities.ts`):** `mcp/status` returns structured server state (the Pi text parser `src/pi/mcp-status.ts` is removed). `mcp/action` accepts `complete` and returns `authorizationUrl`. `mcp/update` accepts `edit`, keeps headers and env, and reloads plus connects in the background. All three take `projectTrusted`.
+- **Gateway (`src/pi/agent-gateway.ts`):** `runMcpCommand` is replaced by `mcpStatus`, `mcpAction`, and `refreshMcpServers`.
+- **Tests:** `tests/runtime/mcp-manager.test.ts` (7 tests, including a real stdio echo server that connects, runs a tool, and drops tools when disabled). `tests/protocol/stdio.test.ts` (21 passed). `tests/pi/gateway-lifecycle.test.ts` (passed). `npm run typecheck` is clean.
+- **Verified against the live provider:** connecting `https://mcp.atlassian.com/v2/mcp` with no tokens returns `needs-auth` in about 0.5s, and `login` returns a PKCE authorization URL on `auth.atlassian.com`. Probe used a temp agent dir.
+- **Not done:** completing a real browser sign-in against Atlassian. Tokens saved under the old `mcp__Atlassian|…` key do not match a renamed server (`Jira-atlassian`), so sign in again after a rename.
+
+## Previous handoff — Compaction ceiling back to 250K (2026-12-09)
 
 - **Ceiling (`src/runtime/gateway-helpers.ts`):** `MAX_AUTO_COMPACTION_TOKENS` is `250_000` (was `110_000`). Auto-compaction still fires at the lower of 80% of the context window and this ceiling, so models with windows under 312.5K are unaffected.
 - **Pruning watermark (`src/runtime/tool-output-pruner.ts`):** `PRUNE_WATERMARK_TOKENS` moves to `250_000` with it, so stale tool output is not stubbed before compaction would run.

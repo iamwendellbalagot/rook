@@ -265,8 +265,25 @@ export interface McpCommandNotice {
   message: string;
 }
 
-export interface McpCommandResult {
+export interface McpServerStatus {
+  name: string;
+  state: "connected" | "needs-auth" | "disabled" | "disconnected" | "error";
+  toolCount: number | null;
+  exposure: string;
+  error: string | null;
+}
+
+export interface McpStatusReport {
+  servers: McpServerStatus[];
+  issues: string[];
+}
+
+export type McpAction = "login" | "logout" | "reconnect" | "complete";
+
+export interface McpActionOutcome {
   notices: McpCommandNotice[];
+  /** Browser step of a sign-in; the caller opens it, then runs the `complete` action. */
+  authorizationUrl?: string;
 }
 
 /** Host channels MCP sign-in uses: streamed events and redirect-URL prompts. */
@@ -311,8 +328,15 @@ export interface AgentGateway {
   listSkills(): AgentResource[];
   listPromptTemplates(): AgentResource[];
   isResourceCommand(prompt: string): boolean;
-  /** Runs Pi's `/mcp` command (status when `command` is empty) and returns its notices. */
-  runMcpCommand?(command: string, stream: boolean): Promise<McpCommandResult>;
+  /** Reloads mcp.json, applies workspace trust, and reports every configured server. */
+  mcpStatus?(projectTrusted: boolean): Promise<McpStatusReport>;
+  mcpAction?(
+    action: McpAction,
+    name: string,
+    projectTrusted: boolean,
+  ): Promise<McpActionOutcome>;
+  /** Reloads mcp.json after an edit and connects enabled servers in the background. */
+  refreshMcpServers?(projectTrusted: boolean): Promise<void>;
   listForkPoints(): ForkPoint[];
   fork(entryId: string): Promise<void>;
   compact(customInstructions?: string): Promise<SessionCompactionResult>;
