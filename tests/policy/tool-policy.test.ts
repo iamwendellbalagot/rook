@@ -473,6 +473,10 @@ describe("host tool permissions", () => {
       "brew install jq",
       "cargo install ripgrep",
       "npx -y create-something",
+      "npx tsx scripts/check.ts",
+      "npx --package=left-pad node -e 1",
+      "NODE_ENV=test npx left-pad",
+      "echo $(npx left-pad)",
     ];
     for (const [index, command] of installs.entries()) {
       const id = `install-${index}`;
@@ -520,6 +524,35 @@ describe("host tool permissions", () => {
       ).toBe(true);
       policy.finish(id);
     }
+  });
+
+  it("auto-approves local CLI checks, including npx with flags and compound commands", async () => {
+    const { policy } = await workspace();
+    policy.setMode("build");
+    policy.setAutoApprove(true);
+    policy.setExternalAccessPrompt(async (request) => {
+      throw new Error(
+        `unexpected prompt: ${JSON.stringify(request.permissionResources)}`,
+      );
+    });
+    const commands = [
+      "npx tsc --noEmit",
+      "npx --no-install tsc --noEmit",
+      "npx -q vitest run tests/policy",
+      "NODE_ENV=test npx vitest run",
+      "npx tsc --noEmit 2>&1 | tail -20",
+      "./node_modules/.bin/tsc --noEmit",
+      "pnpm exec tsc --noEmit",
+      "cd src && npx tsc --noEmit",
+    ];
+    const blocked: string[] = [];
+    for (const [index, command] of commands.entries()) {
+      const id = `local-cli-${index}`;
+      const decision = await policy.check("bash", { command }, id);
+      if (!decision.allowed) blocked.push(`${command} => ${decision.reason}`);
+      policy.finish(id);
+    }
+    expect(blocked).toEqual([]);
   });
 
   it("flags destructive commands and wildcards as unrememberable and enforces auto-approve safety floor", async () => {

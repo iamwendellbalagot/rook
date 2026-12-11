@@ -353,7 +353,9 @@ export class ToolPolicy {
         environmentSetup =
           fullEffect !== "allow" &&
           (scan.argv.some(isEnvironmentProvisioningCommand) ||
-            (!scan.complete && PROVISIONING_TEXT.test(command)));
+            (!scan.complete &&
+              (PROVISIONING_TEXT.test(command) ||
+                npxTextNeedsInstall(command))));
         if (
           !scan.complete ||
           scan.hasGlob ||
@@ -882,11 +884,18 @@ const VERSION_MANAGERS = new Set([
   "fnm",
 ]);
 const PROVISIONING_TEXT =
-  /\b(?:pip3?|pipx|poetry|pipenv|conda|mamba|micromamba)\s+(?:install|add|sync|create|inject)\b|\buv\s+(?:pip\s+(?:install|sync)|sync|add|venv|run|tool\s+(?:install|run)|python\s+install)\b|\b(?:python3?|py)\s+-m\s+(?:venv|virtualenv|ensurepip|pip\s+install)\b|\b(?:npm|pnpm|yarn|bun)\s+(?:i|install|ci|add|update|upgrade|dlx|create|global)\b|\b(?:npx|bunx)\b|\bbrew\s+(?:install|reinstall|upgrade|tap)\b|\b(?:apt(?:-get)?|apk|yum|dnf|pacman|zypper|gem|bundle)\s+(?:install|add)\b|\bcargo\s+(?:install|binstall)\b|\bgo\s+(?:install|get)\b|\b(?:mise|asdf|nvm|volta|pyenv|rbenv|fnm)\s+(?:install|use)\b|\brustup\s+(?:install|update|default|toolchain|target|component)\b/;
+  /\b(?:pip3?|pipx|poetry|pipenv|conda|mamba|micromamba)\s+(?:install|add|sync|create|inject)\b|\buv\s+(?:pip\s+(?:install|sync)|sync|add|venv|run|tool\s+(?:install|run)|python\s+install)\b|\b(?:python3?|py)\s+-m\s+(?:venv|virtualenv|ensurepip|pip\s+install)\b|\b(?:npm|pnpm|yarn|bun)\s+(?:i|install|ci|add|update|upgrade|dlx|create|global)\b|\bbrew\s+(?:install|reinstall|upgrade|tap)\b|\b(?:apt(?:-get)?|apk|yum|dnf|pacman|zypper|gem|bundle)\s+(?:install|add)\b|\bcargo\s+(?:install|binstall)\b|\bgo\s+(?:install|get)\b|\b(?:mise|asdf|nvm|volta|pyenv|rbenv|fnm)\s+(?:install|use)\b|\brustup\s+(?:install|update|default|toolchain|target|component)\b/;
 
 export function isEnvironmentProvisioningCommand(
-  argv: readonly string[],
+  commandWords: readonly string[],
 ): boolean {
+  let start = 0;
+  while (
+    start < commandWords.length &&
+    ENV_ASSIGNMENT.test(commandWords[start]!)
+  )
+    start++;
+  const argv = commandWords.slice(start);
   if (!argv.length) return false;
   const bin = basename(argv[0]!);
   const positionals = argv.slice(1).filter((arg) => !arg.startsWith("-"));
@@ -897,10 +906,7 @@ export function isEnvironmentProvisioningCommand(
     if (!subcommand) return bin === "yarn";
     return JS_PROVISIONING_SUBCOMMANDS.has(subcommand);
   }
-  if (bin === "npx" || bin === "bunx") {
-    const target = argv[1];
-    return !target || !localSafeCliName(target);
-  }
+  if (bin === "npx" || bin === "bunx") return npxNeedsInstall(argv.slice(1));
   if (PYTHON_PACKAGE_TOOLS.has(bin)) {
     return ["install", "add", "sync", "create", "inject"].includes(first ?? "");
   }
@@ -1041,6 +1047,48 @@ async function allOperandsAccessible(
     if (!(await canAccessOperand(operand, allowWrite))) return false;
   }
   return true;
+}
+
+const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/** `npx` flags that make it download or install a package, even when a local copy exists. */
+function isNpxInstallFlag(arg: string): boolean {
+  return (
+    arg === "-y" ||
+    arg === "--yes" ||
+    arg === "-p" ||
+    arg === "--package" ||
+    arg.startsWith("--package=") ||
+    arg === "-c" ||
+    arg === "--call" ||
+    arg.startsWith("--call=")
+  );
+}
+
+/** First non-flag word after `npx`/`bunx`, skipping flags such as `-q` or `--no-install`. */
+function npxTarget(args: readonly string[]): string | undefined {
+  return args.find((arg) => !arg.startsWith("-"));
+}
+
+/**
+ * True when `npx` could download a package. `--no`/`--no-install` never installs, so an
+ * unknown target is not provisioning; it simply fails to run and is still prompted as a shell command.
+ */
+function npxNeedsInstall(args: readonly string[]): boolean {
+  if (args.some(isNpxInstallFlag)) return true;
+  const target = npxTarget(args);
+  if (!target) return true;
+  if (args.includes("--no-install") || args.includes("--no")) return false;
+  return !localSafeCliName(target);
+}
+
+/** Fallback for shells the scanner cannot fully parse, e.g. `$(npx foo)` or `NODE_ENV=1 npx foo`. */
+function npxTextNeedsInstall(command: string): boolean {
+  for (const match of command.matchAll(/\b(?:npx|bunx)\b([^;&|\n()`$]*)/g)) {
+    const args = match[1]!.trim().split(/\s+/).filter(Boolean);
+    if (npxNeedsInstall(args)) return true;
+  }
+  return false;
 }
 
 function localSafeCliName(executable: string): string | undefined {
@@ -1278,10 +1326,15 @@ async function isSafeWorkspaceShellCommand(
     );
   }
   if (bin === "npx") {
-    const target = args[1];
+    const rest = args.slice(1);
+    if (npxNeedsInstall(rest)) return false;
+    const target = npxTarget(rest);
     if (!target || !SAFE_PREFIX_CLIS.has(target)) return false;
     return allOperandsAccessible(
-      pathLikeOperands(args.slice(2), target === "mkdir" || target === "touch"),
+      pathLikeOperands(
+        rest.slice(rest.indexOf(target) + 1),
+        target === "mkdir" || target === "touch",
+      ),
       canAccessOperand,
       true,
     );

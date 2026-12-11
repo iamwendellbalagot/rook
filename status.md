@@ -1,6 +1,13 @@
 # Work Handoff Status
 
-## Current handoff — Image input for Rook Dock and the read tool (2026-12-11)
+## Current handoff — Auto-approve no longer prompts for local npx/tsc checks (2026-12-11)
+
+- **Cause (`src/policy/tool-policy.ts`):** under auto-approve, a command was still prompted when it counted as environment setup. `npx --no-install tsc`, `npx -q vitest`, and `NODE_ENV=test npx vitest run` were classified as package installs because the target was read from `argv[1]`, and leading flags or `VAR=value` prefixes hid it. The unparsed-shell fallback also matched any bare `npx`.
+- **Fix:** `npx`/`bunx` now skip leading flags to find the target. `-y`, `--yes`, `-p`/`--package`, and `-c`/`--call` still count as installs. `--no`/`--no-install` never download, so they are not installs. Leading `VAR=value` words are ignored when classifying. The unparsed-shell fallback flags `npx` only when it would install.
+- **Still prompts under auto-approve, by design:** `npx tsx`, `npx vite`, and other targets outside `SAFE_PREFIX_CLIS`, because `npx` may download them. Add a CLI to `SAFE_PREFIX_CLIS` only after review.
+- **Tests:** `tests/policy/tool-policy.test.ts` adds an auto-approve case for local CLI checks, and the install-blocking case also covers `npx tsx`, `npx --package=`, and `$(npx ...)`. `npm run typecheck` is clean; `tests/policy` and `tests/runtime/runtime-hardening.test.ts` pass (37).
+
+## Previous handoff — Image input for Rook Dock and the read tool (2026-12-11)
 
 - **Why images were not read:** pi-ai drops image parts unless the model lists `"image"` in `input`. Custom models from `models.json` default to `["text"]`, so the RONE models were text-only and every image was silently removed, including `read` output. Laplace now sets `input` per model.
 - **Prompts (`src/protocol/stdio.ts`, `src/protocol/stdio-helpers.ts`):** `session/prompt` accepts `images: [{ mimeType, data }]`, up to 4 PNG/JPEG/GIF/WebP images of 5 MiB decoded each (`src/runtime/image-limits.ts`). Images are rejected on steer or follow-up. `MAX_LINE_BYTES` rises from 1 MiB to 28 MiB so four base64 images fit one frame.
