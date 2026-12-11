@@ -1,6 +1,11 @@
 # Work Handoff Status
 
-## Current handoff — Auto-approve no longer prompts for local npx/tsc checks (2026-12-11)
+## Current handoff — Installed npx packages run without prompts under auto-approve (2026-12-11)
+
+- **Rule (`src/policy/tool-policy.ts`):** `npx`/`bunx` is no longer a package install when `node_modules/.bin/<target>` already exists. Rook checks from the directory each command runs in: the workspace, or a `cd` target earlier in the same command. Lookup walks up to the workspace root; a `cd` outside the workspace checks only that directory. Install flags (`-y`, `--yes`, `-p`/`--package`, `-c`/`--call`) still prompt, even when a local copy exists.
+- **Why:** the old list (`SAFE_PREFIX_CLIS`) missed project tools such as `react-scripts`, and a `cd` before `npx` could not be seen by the check.
+- **Still prompts under auto-approve:** an `npx` target that is not installed where it runs. Each bash call starts in the workspace, so `cd` does not carry over between calls.
+- **Tests:** `tests/policy/tool-policy.test.ts` covers installed targets in the workspace, a `cd` sub-project, an external `cd` directory, and uninstalled targets (including `cd app && npx tsx`). `npm run typecheck` is clean; `tests/policy` passes (33) and `tests/runtime/runtime-hardening.test.ts` passes (5).
 
 - **Cause (`src/policy/tool-policy.ts`):** under auto-approve, a command was still prompted when it counted as environment setup. `npx --no-install tsc`, `npx -q vitest`, and `NODE_ENV=test npx vitest run` were classified as package installs because the target was read from `argv[1]`, and leading flags or `VAR=value` prefixes hid it. The unparsed-shell fallback also matched any bare `npx`.
 - **Fix:** `npx`/`bunx` now skip leading flags to find the target. `-y`, `--yes`, `-p`/`--package`, and `-c`/`--call` still count as installs. `--no`/`--no-install` never download, so they are not installs. Leading `VAR=value` words are ignored when classifying. The unparsed-shell fallback flags `npx` only when it would install.

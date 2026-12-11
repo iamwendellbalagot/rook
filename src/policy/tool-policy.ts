@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import {
   dirname,
   isAbsolute,
   basename,
+  join,
   relative,
   resolve,
   sep,
@@ -350,12 +351,18 @@ export class ToolPolicy {
           }
         }
         const isDestructive = isDestructiveShellCommand(command, scan.argv);
+        const localNpx = await this.localNpxInstalls(
+          scan.argv,
+          rules.workspace,
+        );
         environmentSetup =
           fullEffect !== "allow" &&
-          (scan.argv.some(isEnvironmentProvisioningCommand) ||
+          (scan.argv.some((words, index) =>
+            isEnvironmentProvisioningCommand(words, localNpx.perCommand[index]),
+          ) ||
             (!scan.complete &&
               (PROVISIONING_TEXT.test(command) ||
-                npxTextNeedsInstall(command))));
+                npxTextNeedsInstall(command, localNpx.names))));
         if (
           !scan.complete ||
           scan.hasGlob ||
@@ -539,6 +546,42 @@ export class ToolPolicy {
     } finally {
       if (!allowed) this.finish(id);
     }
+  }
+
+  /**
+   * For each parsed command, whether an `npx`/`bunx` target is already installed in the
+   * directory it runs from (following `cd` in the same command). Installed binaries run
+   * without a download, so they are not package installs.
+   */
+  private async localNpxInstalls(
+    argv: readonly (readonly string[])[],
+    workspace: string,
+  ): Promise<{ perCommand: boolean[]; names: Set<string> }> {
+    const perCommand: boolean[] = [];
+    const names = new Set<string>();
+    let dir: string | undefined = this.cwd;
+    for (const words of argv) {
+      const command = words.slice(commandWordsStart(words));
+      const bin = command[0] ? basename(command[0]) : "";
+      if (bin === "cd") {
+        const target = command[1];
+        dir =
+          dir && target && !target.startsWith("-")
+            ? expandPath(dir, target)
+            : undefined;
+        perCommand.push(false);
+        continue;
+      }
+      const target = npxTarget(command.slice(1));
+      const installed =
+        (bin === "npx" || bin === "bunx") &&
+        dir !== undefined &&
+        target !== undefined &&
+        (await hasLocalBinary(dir, target, workspace));
+      if (installed && target) names.add(target);
+      perCommand.push(installed);
+    }
+    return { perCommand, names };
   }
 
   private async canAccessOperand(
@@ -888,14 +931,9 @@ const PROVISIONING_TEXT =
 
 export function isEnvironmentProvisioningCommand(
   commandWords: readonly string[],
+  npxInstalledLocally = false,
 ): boolean {
-  let start = 0;
-  while (
-    start < commandWords.length &&
-    ENV_ASSIGNMENT.test(commandWords[start]!)
-  )
-    start++;
-  const argv = commandWords.slice(start);
+  const argv = commandWords.slice(commandWordsStart(commandWords));
   if (!argv.length) return false;
   const bin = basename(argv[0]!);
   const positionals = argv.slice(1).filter((arg) => !arg.startsWith("-"));
@@ -906,7 +944,8 @@ export function isEnvironmentProvisioningCommand(
     if (!subcommand) return bin === "yarn";
     return JS_PROVISIONING_SUBCOMMANDS.has(subcommand);
   }
-  if (bin === "npx" || bin === "bunx") return npxNeedsInstall(argv.slice(1));
+  if (bin === "npx" || bin === "bunx")
+    return npxNeedsInstall(argv.slice(1), npxInstalledLocally);
   if (PYTHON_PACKAGE_TOOLS.has(bin)) {
     return ["install", "add", "sync", "create", "inject"].includes(first ?? "");
   }
@@ -1051,6 +1090,33 @@ async function allOperandsAccessible(
 
 const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
+/** Index of the command word after leading `VAR=value` assignments. */
+function commandWordsStart(words: readonly string[]): number {
+  let start = 0;
+  while (start < words.length && ENV_ASSIGNMENT.test(words[start]!)) start++;
+  return start;
+}
+
+/** True when `node_modules/.bin/<name>` exists from `dir` up to the workspace (or `dir` itself, when outside it). */
+async function hasLocalBinary(
+  dir: string,
+  name: string,
+  workspace: string,
+): Promise<boolean> {
+  if (!/^[A-Za-z0-9_.-]+$/.test(name)) return false;
+  const bound = isWithin(workspace, dir) ? workspace : dir;
+  let current = dir;
+  while (isWithin(bound, current)) {
+    const found = await stat(join(current, "node_modules", ".bin", name)).then(
+      () => true,
+      () => false,
+    );
+    if (found || current === bound) return found;
+    current = dirname(current);
+  }
+  return false;
+}
+
 /** `npx` flags that make it download or install a package, even when a local copy exists. */
 function isNpxInstallFlag(arg: string): boolean {
   return (
@@ -1071,22 +1137,38 @@ function npxTarget(args: readonly string[]): string | undefined {
 }
 
 /**
- * True when `npx` could download a package. `--no`/`--no-install` never installs, so an
- * unknown target is not provisioning; it simply fails to run and is still prompted as a shell command.
+ * True when `npx` could download a package. `--no`/`--no-install` and an already-installed
+ * local binary never download, so they are not installs; an unknown target under `--no-install`
+ * simply fails to run and is still prompted as a shell command.
  */
-function npxNeedsInstall(args: readonly string[]): boolean {
+function npxNeedsInstall(
+  args: readonly string[],
+  installedLocally = false,
+): boolean {
   if (args.some(isNpxInstallFlag)) return true;
   const target = npxTarget(args);
   if (!target) return true;
-  if (args.includes("--no-install") || args.includes("--no")) return false;
+  if (
+    installedLocally ||
+    args.includes("--no-install") ||
+    args.includes("--no")
+  )
+    return false;
   return !localSafeCliName(target);
 }
 
 /** Fallback for shells the scanner cannot fully parse, e.g. `$(npx foo)` or `NODE_ENV=1 npx foo`. */
-function npxTextNeedsInstall(command: string): boolean {
+function npxTextNeedsInstall(
+  command: string,
+  installedNames: ReadonlySet<string>,
+): boolean {
   for (const match of command.matchAll(/\b(?:npx|bunx)\b([^;&|\n()`$]*)/g)) {
     const args = match[1]!.trim().split(/\s+/).filter(Boolean);
-    if (npxNeedsInstall(args)) return true;
+    const target = npxTarget(args);
+    if (
+      npxNeedsInstall(args, target !== undefined && installedNames.has(target))
+    )
+      return true;
   }
   return false;
 }

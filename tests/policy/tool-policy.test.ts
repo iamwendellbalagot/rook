@@ -477,6 +477,7 @@ describe("host tool permissions", () => {
       "npx --package=left-pad node -e 1",
       "NODE_ENV=test npx left-pad",
       "echo $(npx left-pad)",
+      "cd app && npx tsx scripts/check.ts",
     ];
     for (const [index, command] of installs.entries()) {
       const id = `install-${index}`;
@@ -548,6 +549,36 @@ describe("host tool permissions", () => {
     const blocked: string[] = [];
     for (const [index, command] of commands.entries()) {
       const id = `local-cli-${index}`;
+      const decision = await policy.check("bash", { command }, id);
+      if (!decision.allowed) blocked.push(`${command} => ${decision.reason}`);
+      policy.finish(id);
+    }
+    expect(blocked).toEqual([]);
+  });
+
+  it("auto-approves npx of packages already installed in the workspace or the directory cd'd into", async () => {
+    const { root, policy } = await workspace();
+    const external = await realpath(await mkdtemp(join(tmpdir(), "rook-ext-")));
+    roots.push(external);
+    for (const dir of [root, join(root, "app"), external]) {
+      await mkdir(join(dir, "node_modules", ".bin"), { recursive: true });
+      await writeFile(join(dir, "node_modules", ".bin", "react-scripts"), "");
+    }
+    policy.setMode("build");
+    policy.setAutoApprove(true);
+    policy.setExternalAccessPrompt(async (request) => {
+      throw new Error(
+        `unexpected prompt: ${JSON.stringify(request.permissionResources)}`,
+      );
+    });
+    const commands = [
+      'CI=true npx react-scripts test --watchAll=false src/main -u 2>&1 | grep -E "^(Tests:)"',
+      "cd app && CI=true npx react-scripts test 2>&1 | tail -5",
+      `cd ${external} && CI=true npx react-scripts test --watchAll=false 2>&1 | grep -E "^(Tests:)"`,
+    ];
+    const blocked: string[] = [];
+    for (const [index, command] of commands.entries()) {
+      const id = `local-install-${index}`;
       const decision = await policy.check("bash", { command }, id);
       if (!decision.allowed) blocked.push(`${command} => ${decision.reason}`);
       policy.finish(id);
